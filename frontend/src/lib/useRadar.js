@@ -146,10 +146,11 @@ export function useRadar(detections, detStatus) {
 
     const danger = enriched.find(d => d._dist <= alertRadiusKm && d._status === "active");
     setAlert(danger ? { det: danger, dist: danger._dist, ageMin: danger._ageMin } : null);
-    if (danger && sound && Date.now() - lastBark.current > 10000) {
-      initAudio();
-      playBark(audioRef.current);
+    if (danger && Date.now() - lastBark.current > 10000) {
       lastBark.current = Date.now();
+      // Vibra sempre (també amb el so tret); el lladruc, si el so està activat
+      try { navigator.vibrate?.([300, 120, 300]); } catch { /* sense vibració */ }
+      if (sound) { initAudio(); playBark(audioRef.current); }
     }
   }, [detections, detStatus, alertRadiusKm, sound, fetchProb, recomputeRisk]);
 
@@ -206,6 +207,21 @@ export function useRadar(detections, detStatus) {
   }, []);
 
   useEffect(() => () => { if (watchRef.current) navigator.geolocation.clearWatch(watchRef.current); }, []);
+
+  // Pantalla sempre encesa mentre el radar és actiu: si el mòbil s'apaga o es bloqueja,
+  // el navegador atura el GPS i els sons, i el radar no pot lladrar. Com un navegador GPS.
+  useEffect(() => {
+    if (!active || !("wakeLock" in navigator)) return;
+    let lock = null, alive = true;
+    const take = async () => {
+      if (document.visibilityState !== "visible") return;
+      try { const l = await navigator.wakeLock.request("screen"); if (alive) lock = l; else l.release().catch(() => {}); } catch { /* no permès */ }
+    };
+    take();
+    const onVis = () => { if (document.visibilityState === "visible") take(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => { alive = false; document.removeEventListener("visibilitychange", onVis); if (lock) lock.release().catch(() => {}); };
+  }, [active]);
   useEffect(() => { if (pos) check(pos.lat, pos.lng); }, [detections, check, pos]);
 
   return {

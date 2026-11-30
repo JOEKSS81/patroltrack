@@ -131,6 +131,7 @@ const ZONE_PATTERNS: [RegExp, string][] = [
   // Pallars Jussà
   [/\btremp\b/i, "Tremp"],
   [/\bisona\b/i, "Isona"],
+  [/\btalarn\b/i, "Talarn"],
   [/\bla\s*pobla\s*de\s*segur\b|\bpobla\s*de\s*segur\b/i, "La Pobla de Segur"],
   [/\bsalàs\b|\bsalas\b/i, "Salàs de Pallars"],
   [/\bcamarasa\b/i, "Camarasa"],
@@ -141,6 +142,8 @@ const ZONE_PATTERNS: [RegExp, string][] = [
   [/\besterri\b/i, "Esterri d'Àneu"],
   [/\bla\s*guingueta\b|\bguingueta\b/i, "La Guingueta d'Àneu"],
   [/\brialp\b/i, "Rialp"],
+  [/\bcondes\b/i, "Rialp"],   // l'Hotel Condes del Pallars, a l'entrada de Rialp
+  [/\bbaro\b/i, "Baró"],
   [/\bgerri\b/i, "Gerri de la Sal"],
   [/\bllavorsí\b|\bllavors[ií]\b/i, "Llavorsí"],
   [/\btírvia\b|\btirvoa\b/i, "Tírvia"],
@@ -269,9 +272,9 @@ export const ZONE_COORDS: Record<string, [number, number]> = {
   "Vielha":                  [42.700, 0.795],
   "Pont de Suert":           [42.400, 0.745],
   "La Pobla de Segur":       [42.247, 0.972],
-  "Isona":                   [42.050, 1.050],
+  "Isona":                   [42.1183, 1.0447],
   "Esterri d'Àneu":          [42.625, 1.140],
-  "Rialp":                   [42.357, 1.110],
+  "Rialp":                   [42.4422, 1.1343],
   "Alcarràs":                [41.569, 0.535],
   "Alguaire":                [41.771, 0.577],
   "Almacelles":              [41.718, 0.449],
@@ -311,6 +314,8 @@ export const ZONE_COORDS: Record<string, [number, number]> = {
   "Castellciutat":           [42.3541, 1.4436],
   "Martinet":                [42.3597, 1.6956],
   "Noves de Segre":          [42.2939, 1.3422],
+  "Talarn":                  [42.1855, 0.9008],
+  "Baró":                    [42.3596, 1.0796],
 };
 
 function normalizeText(text: string): string {

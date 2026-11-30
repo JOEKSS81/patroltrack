@@ -30,7 +30,7 @@ export const ZONES = [
   "Santa Linya","Gerri de la Sal","Tírvia","Montblanc",
   // Valls del Pallars Sobirà i Alt Urgell
   "Vall Ferrera (Alins)","Àreu","Vall de Cardós","Tavascan","La Guingueta d'Àneu",
-  "Espot","Escaló","Llessui","Senterada","Salàs de Pallars","Coll de Nargó",
+  "Espot","Escaló","Llessui","Senterada","Salàs de Pallars","Coll de Nargó","Talarn","Baró",
   "Adrall","Castellciutat","Noves de Segre","Pont de Bar","Martinet",
 ];
 
@@ -55,7 +55,7 @@ export const MAP_ZONES = [
   // Pallars i Alt Urgell (coordenades de Mapbox)
   { id: "La Pobla de Segur",    label: "Pobla",    lat: 42.247,  lng: 0.972,  rKm: 5 },
   { id: "Gerri de la Sal",      label: "Gerri",    lat: 42.3235, lng: 1.0648, rKm: 4 },
-  { id: "Rialp",                label: "Rialp",    lat: 42.357,  lng: 1.110,  rKm: 4 },
+  { id: "Rialp",                label: "Rialp",    lat: 42.442,  lng: 1.134,  rKm: 4 },
   { id: "Llavorsí",             label: "Llavorsí", lat: 42.490,  lng: 1.215,  rKm: 4 },
   { id: "Vall de Cardós",       label: "Cardós",   lat: 42.5634, lng: 1.2263, rKm: 5 },
   { id: "Vall Ferrera (Alins)", label: "V.Ferrera",lat: 42.5489, lng: 1.3174, rKm: 5 },

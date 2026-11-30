@@ -111,6 +111,9 @@ export default function RadarTab({ radar, dogPhoto, onDetTap, zone, zoneInfo, ri
           {active ? "⏹ ATURAR RADAR" : "▶ ACTIVAR RADAR"}
         </button>
         {err && <div style={{ background: `${C.danger}22`, border: `1px solid ${C.danger}`, borderRadius: 8, padding: 10, fontSize: 13, color: C.danger, marginBottom: 12 }}>⚠ {err}</div>}
+        <div style={{ fontSize: 12, color: C.textMuted, lineHeight: 1.5, marginBottom: 12 }}>
+          📱 Perquè lladri, deixa l'app <b style={{ color: C.textDim }}>oberta</b> (la pantalla no s'apagarà mentre el radar estigui actiu). Amb el mòbil bloquejat no pot sonar: per rebre avisos amb l'app tancada, activa <b style={{ color: C.textDim }}>Config → 🔔 Avisos al mòbil (Telegram)</b>.
+        </div>
 
         {/* Radi en 3 botons */}
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 10 }}>
