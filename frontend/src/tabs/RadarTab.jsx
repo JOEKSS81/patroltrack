@@ -51,13 +51,15 @@ export default function RadarTab({ radar, dogPhoto, onDetTap, zone, zoneInfo, ri
   const pType = (d) => PT[d.patrol_type] || PT.unknown;
   const histCol = riskPct >= 40 ? C.warning : C.textDim;
 
-  const Row = ({ d }) => {
+  // Una fila de la llista. Es crida com a funció (no com a <Row/>): definida aquí dins,
+  // com a component es tornava a muntar a cada moviment del GPS i parpellejava.
+  const row = (d, key) => {
     const t = pType(d);
     const gone = d._status === "cleared";
     const inside = d._dist <= alertRadiusKm && !gone;
     const time = d.created_at ? new Date(d.created_at).toLocaleTimeString("ca-ES", { hour: "2-digit", minute: "2-digit" }) : "?";
     return (
-      <div onClick={() => onDetTap && onDetTap(d)} style={{ background: inside ? `${C.danger}18` : C.surface, border: `1px solid ${inside ? C.danger + "88" : C.border}`, borderLeft: `3px solid ${t.color}`, borderRadius: 8, padding: "9px 12px", marginBottom: 6, cursor: "pointer" }}>
+      <div key={key} onClick={() => onDetTap && onDetTap(d)} style={{ background: inside ? `${C.danger}18` : C.surface, border: `1px solid ${inside ? C.danger + "88" : C.border}`, borderLeft: `3px solid ${t.color}`, borderRadius: 8, padding: "9px 12px", marginBottom: 6, cursor: "pointer" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <span style={{ fontSize: 12, fontWeight: 800, color: t.color, background: `${t.color}22`, padding: "1px 7px", borderRadius: 3 }}>{t.short}</span>
           <span style={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: 700, color: C.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -175,7 +177,7 @@ export default function RadarTab({ radar, dogPhoto, onDetTap, zone, zoneInfo, ri
           {heading != null && (
             <>
               <div style={{ fontSize: 12, color: C.textDim, margin: "4px 0 8px", textTransform: "uppercase", letterSpacing: "0.1em" }}>⬆ Davant teu · darreres 2 h</div>
-              {ahead.length ? ahead.slice(0, 6).map((d, i) => <Row key={`a${i}`} d={d} />) : (
+              {ahead.length ? ahead.slice(0, 6).map((d, i) => row(d, `a${d.id ?? i}`)) : (
                 <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 12, marginBottom: 10, fontSize: 13, color: C.textDim, textAlign: "center" }}>Res en la direcció que vas ✓</div>
               )}
             </>
@@ -183,7 +185,7 @@ export default function RadarTab({ radar, dogPhoto, onDetTap, zone, zoneInfo, ri
           <div style={{ fontSize: 12, color: C.textDim, margin: "10px 0 8px", textTransform: "uppercase", letterSpacing: "0.1em" }}>
             {heading != null ? "↔ Al voltant" : "📍 A prop teu"} · darreres 2 h
           </div>
-          {around.length ? around.slice(0, 6).map((d, i) => <Row key={`r${i}`} d={d} />) : (
+          {around.length ? around.slice(0, 6).map((d, i) => row(d, `r${d.id ?? i}`)) : (
             <div style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 8, padding: 12, fontSize: 13, color: C.textDim, textAlign: "center" }}>Cap avís recent fins a {alertRadiusKm * 2} km ✓</div>
           )}
         </>
