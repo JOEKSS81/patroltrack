@@ -16,6 +16,20 @@ function bearingDeg(lat1, lng1, lat2, lng2) {
 const angleDiff = (a, b) => { const d = Math.abs(a - b) % 360; return d > 180 ? 360 - d : d; };
 export const RADIUS_CHOICES = [5, 10, 20];
 
+// Avisos que ja han fet lladrar (o que no han de lladrar, com els que tu mateix has
+// situat): cada avís lladra UN sol cop. Es recorda 12 h, també si tanques l'app.
+const BARKED_KEY = "pt_barked";
+const BARKED_TTL = 12 * 3600 * 1000;
+function loadBarked() {
+  try {
+    const o = JSON.parse(localStorage.getItem(BARKED_KEY) || "{}");
+    const now = Date.now(), out = {};
+    for (const [id, t] of Object.entries(o)) if (now - t < BARKED_TTL) out[id] = t;
+    return out;
+  } catch { return {}; }
+}
+function saveBarked(o) { try { localStorage.setItem(BARKED_KEY, JSON.stringify(o)); } catch { /* sense emmagatzematge */ } }
+
 // Zona del mapa més propera a una posició (o null si estàs a >40km de tot punt
 // conegut → no hi ha model fiable per a tu).
 function nearestZone(lat, lng) {
@@ -57,7 +71,8 @@ export function useRadar(detections, detStatus) {
   const prevPosRef = useRef(null);
   const headingRef = useRef(null);
   const windowMin = WINDOW_MIN; // exposat per a textos; ja no és editable
-  const lastBark = useRef(0);
+  const barkedRef = useRef(null);
+  if (barkedRef.current === null) barkedRef.current = loadBarked();
   const audioRef = useRef(null);
   const watchRef = useRef(null);
   // Estat per al càlcul de la possibilitat
@@ -144,10 +159,15 @@ export function useRadar(detections, detStatus) {
     }
     recomputeRisk();
 
-    const danger = enriched.find(d => d._dist <= alertRadiusKm && d._status === "active");
+    const dangers = enriched.filter(d => d._dist <= alertRadiusKm && d._status === "active");
+    const danger = dangers[0];
     setAlert(danger ? { det: danger, dist: danger._dist, ageMin: danger._ageMin } : null);
-    if (danger && Date.now() - lastBark.current > 10000) {
-      lastBark.current = Date.now();
+    // Lladra UN sol cop per avís nou dins del radi (no cada pocs segons)
+    const fresh = dangers.filter(d => d.id != null && !barkedRef.current[d.id]);
+    if (fresh.length) {
+      const now = Date.now();
+      fresh.forEach(d => { barkedRef.current[d.id] = now; });
+      saveBarked(barkedRef.current);
       // Vibra sempre (també amb el so tret); el lladruc, si el so està activat
       try { navigator.vibrate?.([300, 120, 300]); } catch { /* sense vibració */ }
       if (sound) { initAudio(); playBark(audioRef.current); }
@@ -194,6 +214,13 @@ export function useRadar(detections, detStatus) {
     try { localStorage.removeItem("pt_auto"); } catch {}
   }, []);
 
+  // Avís que no ha de lladrar (p. ex. l'acabes de situar tu mateix)
+  const markSeen = useCallback((id) => {
+    if (id == null) return;
+    barkedRef.current[id] = Date.now();
+    saveBarked(barkedRef.current);
+  }, []);
+
   // Botó "Prova" del lladruc (també desbloqueja l'àudio del navegador)
   const testBark = useCallback(() => { initAudio(); playBark(audioRef.current); }, []);
 
@@ -227,6 +254,6 @@ export function useRadar(detections, detStatus) {
   return {
     active, pos, err, nearby, alert, riskPct, zoneName, sound, toggleSound,
     alertRadiusKm, setAlertRadiusKm, windowMin, heading, level, testBark,
-    start, stop,
+    start, stop, markSeen,
   };
 }

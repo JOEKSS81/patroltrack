@@ -334,6 +334,9 @@ async function handleDetectionZone(env: Env, req: Request, url: URL): Promise<Re
     WHERE id = ? AND (? = 1 OR zone_norm = 'Desconeguda' OR zone IN (?, ?))
   `).bind(HAND_ZONE_MARK, zone, c[0], c[1], body.id, who.admin ? 1 : 0, GROUP_ZONE_MARK, HAND_ZONE_MARK).run();
   if (!Number(r.meta?.changes ?? 0)) return json({ ok: false, reason: "aquest avís ja té poble" }, 409);
+  // L'has situat tu: ja saps que hi és, el lladruc de MacroDroid no ha de sonar per aquest
+  await env.DB.prepare("INSERT OR IGNORE INTO near_seen (owner, detection_id, at) VALUES (?, ?, ?)")
+    .bind(who.id, body.id, new Date().toISOString()).run().catch(() => {});
   riskCache = null;
   return json({ ok: true, id: body.id, zone });
 }
@@ -417,6 +420,11 @@ async function handleGroupZoneSave(env: Env, req: Request, url: URL): Promise<Re
       WHERE group_name = ? AND (zone_norm = 'Desconeguda' OR zone = ?)
     `).bind(GROUP_ZONE_MARK, zone, lat, lng, name, GROUP_ZONE_MARK).run();
     updated = Number(r.meta?.changes ?? 0);
+    // Els avisos recents que acabes de situar tu no han de fer lladrar MacroDroid
+    await env.DB.prepare(`
+      INSERT OR IGNORE INTO near_seen (owner, detection_id, at)
+      SELECT ?, id, ? FROM detections WHERE group_name = ? AND zone = ? AND created_at > ?
+    `).bind(who.id, new Date().toISOString(), name, GROUP_ZONE_MARK, new Date(Date.now() - 3 * 3600_000).toISOString()).run().catch(() => {});
   } else {
     await env.DB.prepare("DELETE FROM group_zones WHERE source = ? AND name = ?").bind(source, name).run();
     const r = await env.DB.prepare(`

@@ -257,8 +257,10 @@ export default function App(){
 
   // Poble d'un avís que no en deia cap (des d'Inici → Últimes deteccions)
   const [detZoneMsg,setDetZoneMsg]=useState(null);
+  const [hiddenAlert,setHiddenAlert]=useState(null); // franja «Patrulla propera» tancada (per a aquell avís)
   const setDetZone=async(d,zone)=>{
     if(!zone)return;
+    radar.markSeen(d.id); // l'has situat tu: ja saps que hi és, no cal que lladri
     try{
       const r=await fetch(`${API}/api/detections/zone`,{method:"POST",headers:{"content-type":"application/json","x-ingest-token":apiToken},body:JSON.stringify({id:d.id,zone})});
       const j=await r.json().catch(()=>({}));
@@ -546,15 +548,18 @@ export default function App(){
       <div style={{flex:1,padding:`12px 12px ${navH+90}px`,overflowY:"auto",position:"relative"}}>
 
         {/* Avisos sticky integrats sota el header (no fixed → no tapen el gos) */}
-        {(radar.alert||newAlert)&&(
+        {((radar.alert&&radar.alert.det.id!==hiddenAlert)||newAlert)&&(
           <div style={{position:"sticky",top:-2,zIndex:50,marginBottom:12,display:"flex",flexDirection:"column",gap:6}}>
-            {radar.alert&&(()=>{
+            {radar.alert&&radar.alert.det.id!==hiddenAlert&&(()=>{
               const d=radar.alert.det;
               const ptype=PT[d.patrol_type]||PT.unknown;
+              // Quieta (abans palpitava sense parar a totes les pestanyes); només
+              // fa 3 batecs quan apareix un avís nou. Es pot tancar amb ✕.
               return(
-                <div onClick={()=>setSelectedDet(d)} style={{background:C.danger,color:"#fff",padding:"10px 14px",borderRadius:10,boxShadow:`0 4px 18px ${C.danger}66, 0 0 0 1px ${C.danger}`,animation:"pulse 0.6s infinite alternate",display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,cursor:"pointer"}}>
+                <div key={d.id} onClick={()=>setSelectedDet(d)} style={{background:C.danger,color:"#fff",padding:"10px 12px 10px 14px",borderRadius:10,boxShadow:`0 4px 18px ${C.danger}66, 0 0 0 1px ${C.danger}`,animation:"pulse 0.5s 6 alternate",display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,cursor:"pointer"}}>
                   <span style={{fontSize:13,fontWeight:900,letterSpacing:"0.05em"}}>🚨 PATRULLA PROPERA</span>
-                  <span style={{fontSize:12,fontWeight:700,opacity:0.95}}>{ptype.short} · {d.zone_norm||d.zone||"?"} · {radar.alert.dist} km · fa {radar.alert.ageMin} min</span>
+                  <span style={{fontSize:12,fontWeight:700,opacity:0.95,flex:1,textAlign:"right"}}>{ptype.short} · {d.zone_norm||d.zone||"?"} · {radar.alert.dist} km · fa {radar.alert.ageMin} min</span>
+                  <button onClick={e=>{e.stopPropagation();setHiddenAlert(d.id);}} aria-label="Tancar l'avís" style={{background:"rgba(0,0,0,.2)",border:"none",color:"#fff",borderRadius:6,width:26,height:26,fontSize:14,fontWeight:900,cursor:"pointer",flexShrink:0}}>✕</button>
                 </div>
               );
             })()}
