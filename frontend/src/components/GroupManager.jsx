@@ -159,8 +159,13 @@ export default function GroupManager({ apiToken }) {
               </select>
             </label>
             {!g.default_zone && g.no_zone > 0 && (
-              <div style={{ fontSize: 11, color: C.warning, marginTop: 3 }}>{g.no_zone === 1 ? "1 avís d'aquest grup no diu cap poble i no surt al mapa" : `${g.no_zone} avisos d'aquest grup no diuen cap poble i no surten al mapa`}</div>
+              <div style={{ fontSize: 11, color: C.warning, marginTop: 3 }}>{g.no_zone === 1 ? "1 avís d'aquest grup no diu cap poble i no surt al mapa" : `${g.no_zone} avisos d'aquest grup no diuen cap poble i no surten al mapa`}:</div>
             )}
+            {!g.default_zone && (g.no_zone_samples || []).map((m, mi) => (
+              <div key={mi} style={{ fontSize: 11.5, color: C.textDim, fontStyle: "italic", margin: "3px 0 0 8px", borderLeft: `2px solid ${C.warning}66`, paddingLeft: 6 }}>
+                «{m.text}» <span style={{ fontStyle: "normal", color: C.textMuted }}>· {new Date(m.at).toLocaleString("ca-ES", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</span>
+              </div>
+            ))}
             {zoneMsg && zoneMsg.key === key && <div style={{ fontSize: 11, color: zoneMsg.text.startsWith("⚠") ? C.danger : C.success, marginTop: 3 }}>{zoneMsg.text}</div>}
           </div>
         );

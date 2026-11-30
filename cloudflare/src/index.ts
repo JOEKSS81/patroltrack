@@ -317,6 +317,77 @@ async function groupDefaultZone(env: Env, groupName: string): Promise<string | n
   } catch { return null; } // taula encara no creada
 }
 
+// ── Poble d'un avís concret (Inici → Últimes deteccions → «On és?») ──────────
+const HAND_ZONE_MARK = "(posat a mà)";
+async function handleDetectionZone(env: Env, req: Request, url: URL): Promise<Response> {
+  const who = await identify(req, env, url);
+  if (!who) return json({ ok: false, reason: "token invàlid" }, 401);
+  let body: unknown;
+  try { body = await req.json(); } catch { return json({ ok: false, reason: "JSON invàlid" }, 400); }
+  if (!isRecord(body) || typeof body.id !== "number") return json({ ok: false, reason: "id invàlid" }, 400);
+  const zone = stringValue(body.zone).trim();
+  const c = ZONE_COORDS[zone];
+  if (!c) return json({ ok: false, reason: "poble desconegut" }, 400);
+  // Els amics només poden posar poble als avisos que no en tenien (o posat per grup/a mà)
+  const r = await env.DB.prepare(`
+    UPDATE detections SET zone = ?, zone_norm = ?, lat = ?, lng = ?
+    WHERE id = ? AND (? = 1 OR zone_norm = 'Desconeguda' OR zone IN (?, ?))
+  `).bind(HAND_ZONE_MARK, zone, c[0], c[1], body.id, who.admin ? 1 : 0, GROUP_ZONE_MARK, HAND_ZONE_MARK).run();
+  if (!Number(r.meta?.changes ?? 0)) return json({ ok: false, reason: "aquest avís ja té poble" }, 409);
+  riskCache = null;
+  return json({ ok: true, id: body.id, zone });
+}
+
+// ── Lladruc amb l'app tancada: MacroDroid pregunta cada pocs minuts ──────────
+// GET /api/near?lat=..&lng=..&km=10  (capçalera x-ingest-token o ?token=)
+// Respon text pla: "ALERTA 🐕 …" si hi ha un control actiu a prop que encara no t'hagi
+// avisat, o "OK". Cada avís només fa lladrar un cop per persona.
+function kmBetween(a: number, b: number, c: number, d: number): number {
+  const R = 6371, toR = Math.PI / 180;
+  const x = Math.sin((c - a) * toR / 2) ** 2 + Math.cos(a * toR) * Math.cos(c * toR) * Math.sin((d - b) * toR / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(x));
+}
+async function handleNear(env: Env, req: Request, url: URL): Promise<Response> {
+  const text = (t: string, status = 200) => new Response(t, { status, headers: { "content-type": "text/plain; charset=utf-8", ...CORS } });
+  const who = await identify(req, env, url);
+  if (!who) return text("ERROR clau", 401);
+  const now = new Date();
+  const test = await env.DB.prepare("DELETE FROM near_test WHERE owner = ? RETURNING at").bind(who.id).first().catch(() => null);
+  if (test) return text("ALERTA 🐕 Prova de PatrolTrack: el lladruc funciona");
+  const lat = Number(url.searchParams.get("lat")), lng = Number(url.searchParams.get("lng"));
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return text("OK sense ubicació");
+  const km = Math.min(40, Math.max(1, Number(url.searchParams.get("km")) || 10));
+  const rs = await env.DB.prepare(`
+    SELECT id, created_at, zone_norm, patrol_type, lat, lng FROM detections
+    WHERE created_at > ? AND lat IS NOT NULL AND lng IS NOT NULL AND source != 'test'
+    ORDER BY created_at DESC LIMIT 100
+  `).bind(new Date(now.getTime() - 2 * 3600_000).toISOString())
+    .all<{ id: number; created_at: string; zone_norm: string; patrol_type: string; lat: number; lng: number }>();
+  const status = (zoneProbsResponse(await getRiskModel(env)) as { detections?: Record<string, { status?: string }> }).detections ?? {};
+  const near = (rs.results ?? [])
+    .filter((d) => (status[String(d.id)]?.status ?? "active") === "active")
+    .map((d) => ({ ...d, km: kmBetween(lat, lng, d.lat, d.lng) }))
+    .filter((d) => d.km <= km)
+    .sort((a, b) => a.km - b.km);
+  if (!near.length) return text("OK");
+  const seen = await env.DB.prepare(`SELECT detection_id FROM near_seen WHERE owner = ? AND detection_id IN (${near.map(() => "?").join(",")})`)
+    .bind(who.id, ...near.map((d) => d.id)).all<{ detection_id: number }>();
+  const already = new Set((seen.results ?? []).map((r) => r.detection_id));
+  const fresh = near.filter((d) => !already.has(d.id));
+  if (!fresh.length) return text("OK");
+  await env.DB.batch(fresh.map((d) => env.DB.prepare("INSERT OR IGNORE INTO near_seen (owner, detection_id, at) VALUES (?, ?, ?)").bind(who.id, d.id, now.toISOString())));
+  const d = fresh[0];
+  const min = Math.max(0, Math.round((now.getTime() - Date.parse(d.created_at)) / 60_000));
+  return text(`ALERTA 🐕 ${PATROL_NAMES[d.patrol_type] ?? "Control"} a ${d.zone_norm} · ${d.km.toFixed(1).replace(".", ",")} km · fa ${min} min`);
+}
+async function handleNearTest(env: Env, req: Request, url: URL): Promise<Response> {
+  const who = await identify(req, env, url);
+  if (!who) return json({ ok: false, reason: "token invàlid" }, 401);
+  await env.DB.prepare("INSERT INTO near_test (owner, at) VALUES (?, ?) ON CONFLICT (owner) DO UPDATE SET at = excluded.at")
+    .bind(who.id, new Date().toISOString()).run();
+  return json({ ok: true });
+}
+
 async function handleGroupZoneSave(env: Env, req: Request, url: URL): Promise<Response> {
   const who = await identify(req, env, url);
   if (!who) return json({ ok: false, reason: "token invàlid" }, 401);
@@ -869,7 +940,18 @@ async function handleGroupSettingsList(env: Env, req: Request, url: URL): Promis
     WHERE g.owner = ?
     ORDER BY CASE g.status WHEN 'pending' THEN 0 WHEN 'active' THEN 1 ELSE 2 END, g.last_seen DESC
   `).bind(who.id).all();
-  return json({ ok: true, groups: results });
+  // Els últims missatges sense poble de cada grup, per saber quin poble posar-hi
+  const nz = await env.DB.prepare(`
+    SELECT d.group_name, d.raw_message, d.created_at FROM detections d
+    WHERE d.zone_norm = 'Desconeguda' AND d.group_name IN (SELECT name FROM user_groups WHERE owner = ?)
+    ORDER BY d.created_at DESC LIMIT 100
+  `).bind(who.id).all<{ group_name: string; raw_message: string; created_at: string }>().catch(() => ({ results: [] as { group_name: string; raw_message: string; created_at: string }[] }));
+  const samples: Record<string, { text: string; at: string }[]> = {};
+  for (const r of nz.results ?? []) {
+    const list = (samples[r.group_name] ??= []);
+    if (list.length < 3) list.push({ text: (r.raw_message ?? "").slice(0, 160), at: r.created_at });
+  }
+  return json({ ok: true, groups: (results ?? []).map((g) => ({ ...g, no_zone_samples: samples[String((g as { name: string }).name)] ?? [] })) });
 }
 
 async function handleGroupSettingsSave(env: Env, req: Request, url: URL): Promise<Response> {
@@ -1411,6 +1493,9 @@ export default {
       if (req.method === "POST" && url.pathname === "/api/group-settings") return await handleGroupSettingsSave(env, req, url);
       if (req.method === "POST" && url.pathname === "/api/group-settings/delete") return await handleGroupSettingsDelete(env, req, url);
       if (req.method === "POST" && url.pathname === "/api/group-zone") return await handleGroupZoneSave(env, req, url);
+      if (req.method === "POST" && url.pathname === "/api/detections/zone") return await handleDetectionZone(env, req, url);
+      if (req.method === "GET" && url.pathname === "/api/near") return await handleNear(env, req, url);
+      if (req.method === "POST" && url.pathname === "/api/near-test") return await handleNearTest(env, req, url);
       if (req.method === "GET" && url.pathname === "/api/fuel") return await handleFuel(ctx);
       if (req.method === "POST" && url.pathname === "/api/fuel/alerts") return await handleFuelAlertCreate(env, req, ctx);
       if (req.method === "GET" && url.pathname === "/api/fuel/alerts") return await handleFuelAlertList(env, req, url);

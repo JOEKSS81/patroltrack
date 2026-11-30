@@ -240,3 +240,17 @@ CREATE TABLE IF NOT EXISTS group_zones (
     updated_at TEXT NOT NULL,
     PRIMARY KEY (source, name)
 );
+
+-- Lladruc amb l'app tancada (MacroDroid consulta /api/near cada pocs minuts):
+-- avisos ja notificats a cada persona, perquè no lladri cada vegada pel mateix.
+CREATE TABLE IF NOT EXISTS near_seen (
+    owner        TEXT NOT NULL,
+    detection_id INTEGER NOT NULL,
+    at           TEXT NOT NULL,
+    PRIMARY KEY (owner, detection_id)
+);
+-- Prova del lladruc demanada des de l'app (la següent consulta respon ALERTA de prova)
+CREATE TABLE IF NOT EXISTS near_test (
+    owner TEXT PRIMARY KEY,
+    at    TEXT NOT NULL
+);
