@@ -100,3 +100,20 @@ test("«Polígon» no és «poli»", () => assert.equal(extractPatrolInfo("Anem 
 import { manualReportInfo } from "../src/extractor.ts";
 test("manual: «Rock dur Sort» s'accepta (zona Sort)", () => assert.equal(manualReportInfo("Rock dur Sort")?.zone_norm, "Sort"));
 test("manual: sense zona no s'accepta", () => assert.equal(manualReportInfo("hola què tal"), null));
+
+// Zones que faltaven o estaven mal situades (avisos reals de novembre)
+for (const [msg, zona] of [
+  ["Control central talarn", "Talarn"],
+  ["Baro brut estació de bus de baixada", "Baró"],
+  ["Radar móvil (Coche Azul marino) en D BARÓ", "Baró"],
+  ["2 patrulles al Condes de pujada", "Rialp"],
+  ["Mossos condes rialp", "Rialp"],
+] as const) {
+  test(`zona: «${msg}» → ${zona}`, () => assert.equal(extractPatrolInfo(msg, "whatsapp")?.zone_norm, zona));
+}
+test("Rialp i Isona al seu lloc (no a 10 km)", () => {
+  const r = extractPatrolInfo("Mossos a Rialp", "whatsapp")!;
+  assert.ok(Math.abs(r.lat! - 42.442) < 0.01 && Math.abs(r.lng! - 1.134) < 0.01);
+  const i = extractPatrolInfo("Mossos a Isona", "whatsapp")!;
+  assert.ok(Math.abs(i.lat! - 42.118) < 0.01);
+});
