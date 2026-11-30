@@ -229,3 +229,14 @@ FROM group_settings
 WHERE NOT EXISTS (SELECT 1 FROM app_meta WHERE key = 'user_groups_migrated');
 
 INSERT OR IGNORE INTO app_meta (key, value) VALUES ('user_groups_migrated', datetime('now'));
+
+-- Poble per defecte d'un grup: s'aplica als avisos d'aquest grup que no diuen cap poble
+-- (p. ex. "Mossos a la parada del bus" al grup de Sort → Sort).
+CREATE TABLE IF NOT EXISTS group_zones (
+    source     TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    zone       TEXT NOT NULL,
+    set_by     TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (source, name)
+);
