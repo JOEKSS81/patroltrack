@@ -411,6 +411,16 @@ export default function MapTab({
 
         {/* Pin zones + risc */}
         {zones.map((z) => {
+          // Poble petit sense % ni avís: un punt discret (el nom, tocant-lo)
+          if (z.minor && !(probs[z.id] > 0) && !activeZones.includes(z.id) && z.id !== selected) {
+            return (
+              <CircleMarker key={z.id} center={[z.lat, z.lng]} radius={4}
+                pathOptions={{ color: t.bg, weight: 1, fillColor: t.textDim, fillOpacity: 0.8 }}
+                eventHandlers={{ click: () => onSelect && onSelect(z.id) }}>
+                <Popup><b>{z.id}</b><br />0%</Popup>
+              </CircleMarker>
+            );
+          }
           const pct = Math.round((probs[z.id] || 0) * 100);
           const risk = (probs[z.id] || 0) >= riskThreshold;
           const c = [z.lat, z.lng];
