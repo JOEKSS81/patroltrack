@@ -2,6 +2,8 @@ import { useState, useEffect } from "react";
 import { useC } from "../lib/themes";
 import { ptWith, DAYS_SHORT, DAYS_FULL, MONTHS, DAYS_ORDER_MON } from "../lib/constants";
 import DurationCard from "../components/DurationCard";
+import LevelBars, { LevelLegend } from "../components/LevelBars";
+import { fmtDate, weekStart } from "../lib/levels";
 
 // Lectura/escriptura segura a localStorage (la vista persisteix entre pestanyes
 // i recàrregues; les DADES sempre venen de la BD, això només recorda QUÈ mires).
@@ -31,11 +33,34 @@ export default function StatsTab({ detections, risk, onZoneTap, onDetTap }) {
 
   const byHour = Array(24).fill(0);
   detections.forEach(d => { if (d.created_at) byHour[new Date(d.created_at).getHours()]++; });
-  const maxH = Math.max(...byHour, 1);
+
 
   const byDay = Array(7).fill(0);
   detections.forEach(d => { if (d.created_at) byDay[new Date(d.created_at).getDay()]++; });
-  const maxD = Math.max(...byDay, 1);
+
+
+  // Avui (per hores) i aquesta setmana (per dies): el "real", separat de l'històric
+  const nowD = new Date();
+  const todayStr = nowD.toDateString();
+  const todayHours = Array(24).fill(0);
+  const wkStart = weekStart(nowD).getTime();
+  const weekDays = Array(7).fill(0);
+  let firstAt = null;
+  detections.forEach(d => {
+    if (!d.created_at) return;
+    const dt = new Date(d.created_at);
+    if (dt.toDateString() === todayStr) todayHours[dt.getHours()]++;
+    if (dt.getTime() >= wkStart) weekDays[dt.getDay()]++;
+    if (!firstAt || dt < firstAt) firstAt = dt;
+  });
+  const sinceTxt = firstAt ? `des del ${fmtDate(firstAt)}` : "";
+  const todayTotal = todayHours.reduce((a, b) => a + b, 0);
+  const weekTotal = weekDays.reduce((a, b) => a + b, 0);
+  // "els dilluns", "els dissabtes": només dissabte i diumenge fan el plural amb -s
+  const dayPlural = (d) => { const n = DAYS_FULL[d].toLowerCase(); return d === 0 || d === 6 ? `${n}s` : n; };
+  const avisos = (n) => (n === 1 ? "1 avís" : `${n} avisos`);
+  const HOUR_LABELS = Array.from({ length: 24 }, (_, h) => (h % 3 === 0 ? String(h) : ""));
+  const DAY_LABELS = DAYS_ORDER_MON.map(d => DAYS_SHORT[d]);
 
   // Resum global per a la vista Distribució
   const totalDets = detections.filter(d => d.created_at).length;
@@ -44,7 +69,7 @@ export default function StatsTab({ detections, risk, onZoneTap, onDetTap }) {
 
   const zoneCount = {};
   detections.forEach(d => { const z = d.zone_norm || d.zone || "?"; zoneCount[z] = (zoneCount[z] || 0) + 1; });
-  const topZones = Object.entries(zoneCount).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const topZones = Object.entries(zoneCount).filter(([z]) => z !== "Desconeguda" && z !== "?").sort((a, b) => b[1] - a[1]).slice(0, 5);
 
   const typeCount = { mossos: 0, guardia: 0, local: 0, unknown: 0 };
   detections.forEach(d => { typeCount[d.patrol_type] = (typeCount[d.patrol_type] || 0) + 1; });
@@ -150,7 +175,6 @@ export default function StatsTab({ detections, risk, onZoneTap, onDetTap }) {
             selDets.forEach(d => { byTypeDay[d.patrol_type] = (byTypeDay[d.patrol_type] || 0) + 1; });
             const byHourDay = Array(24).fill(0);
             selDets.forEach(d => { if (d.created_at) byHourDay[new Date(d.created_at).getHours()]++; });
-            const maxHDay = Math.max(...byHourDay, 1);
             const topZonesDay = {};
             selDets.forEach(d => { const z = d.zone_norm || d.zone || "?"; topZonesDay[z] = (topZonesDay[z] || 0) + 1; });
             const topZonesArr = Object.entries(topZonesDay).sort((a, b) => b[1] - a[1]).slice(0, 3);
@@ -176,15 +200,8 @@ export default function StatsTab({ detections, risk, onZoneTap, onDetTap }) {
                         })}
                       </div>
                       <div style={{ fontSize: 11, color: C.textDim, textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 5 }}>Distribució per hora</div>
-                      <div style={{ display: "flex", gap: 2, alignItems: "flex-end", height: 42, background: C.bg, padding: "4px 6px", borderRadius: 6, border: `1px solid ${C.border}`, marginBottom: 10 }}>
-                        {byHourDay.map((n, h) => {
-                          const v = n / maxHDay;
-                          const col = v > 0.66 ? C.danger : v > 0.33 ? C.warning : C.success;
-                          return (<div key={h} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 1, position: "relative" }}>
-                            <div title={n > 0 ? `${h}h: ${n}` : `${h}h`} style={{ width: "100%", height: Math.round(v * 32) + 2, background: n > 0 ? col : C.border, opacity: n > 0 ? 0.85 : 0.25, borderRadius: "2px 2px 0 0" }} />
-                            {h % 6 === 0 && <span style={{ fontSize: 8, color: C.textMuted }}>{h}</span>}
-                          </div>);
-                        })}
+                      <div style={{ background: C.bg, padding: "6px 8px 2px", borderRadius: 6, border: `1px solid ${C.border}`, marginBottom: 10 }}>
+                        <LevelBars values={byHourDay} labels={Array.from({ length: 24 }, (_, h) => (h % 6 === 0 ? String(h) : ""))} height={40} showValues={false} />
                       </div>
                       {topZonesArr.length > 0 && (
                         <>
@@ -244,75 +261,62 @@ export default function StatsTab({ detections, risk, onZoneTap, onDetTap }) {
             ))}
           </div>
 
-          {/* Gràfic per hora */}
-          <div style={{ background: C.surface, borderRadius: 12, padding: 14, border: `1px solid ${C.border}`, marginBottom: 10 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 10 }}>
-              <div style={{ fontSize: 14, fontWeight: 700, color: C.accent }}>Deteccions per hora</div>
-              {peakHour >= 0 && <div style={{ fontSize: 11, color: C.textDim }}>màxim {maxH} a les {peakHour}h</div>}
-            </div>
+          {/* Per hores: AVUI (real) i HISTÒRIC, en dos gràfics separats */}
+          <div style={{ background: C.surface, borderRadius: 12, padding: 14, border: `1px solid ${C.border}`, marginBottom: 10, textAlign: "left" }}>
+            <div style={{ fontSize: 14, fontWeight: 700, color: C.accent }}>🕐 Avisos per hora</div>
             {totalDets === 0 ? (
               <div style={{ fontSize: 13, color: C.textDim, textAlign: "center", padding: "12px 0" }}>Encara no hi ha dades</div>
             ) : (
-              <div style={{ display: "flex", gap: 2, alignItems: "flex-end", height: 86 }}>
-                {byHour.map((n, h) => {
-                  const isSel = selHour === h, isNow = h === new Date().getHours(), isPeak = h === peakHour;
-                  const ratio = maxH > 0 ? n / maxH : 0;
-                  const col = isSel || isNow ? C.accent : ratio > 0.66 ? C.danger : ratio > 0.33 ? C.warning : C.mossos;
-                  return (
-                    <div key={h} onClick={() => setSelHour(selHour === h ? -1 : h)} title={`${h}:00h · ${n}`} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 2, cursor: "pointer" }}>
-                      <span style={{ fontSize: 8, color: C.textMuted, height: 9, lineHeight: "9px" }}>{n > 0 && (isPeak || isSel || ratio > 0.3) ? n : ""}</span>
-                      <div style={{ width: "100%", height: Math.round((n / maxH) * 56) + 2, background: col, borderRadius: "2px 2px 0 0", opacity: n === 0 ? 0.15 : isSel || isNow || isPeak ? 1 : 0.8, boxShadow: isSel ? `0 0 6px ${C.accent}` : "none", transition: "height 0.4s" }} />
-                      {h % 3 === 0 && <span style={{ fontSize: 9, color: C.textMuted }}>{h}</span>}
-                    </div>
-                  );
-                })}
-              </div>
+              <>
+                <div style={{ fontSize: 12, fontWeight: 700, color: C.text, margin: "10px 0 6px", display: "flex", justifyContent: "space-between", gap: 8 }}>
+                  <span>Avui · {fmtDate(nowD).slice(0, 5)}</span>
+                  <span style={{ fontWeight: 400, color: C.textMuted }}>{todayTotal ? avisos(todayTotal) : "cap avís avui"}</span>
+                </div>
+                <LevelBars values={todayHours} labels={HOUR_LABELS} nowIndex={nowD.getHours()} height={56} />
+                <div style={{ fontSize: 12, fontWeight: 700, color: C.text, margin: "10px 0 6px", display: "flex", justifyContent: "space-between", gap: 8 }}>
+                  <span>Històric · {sinceTxt}</span>
+                  <span style={{ fontWeight: 400, color: C.textMuted }}>{totalDets} avisos{peakHour >= 0 ? ` · més a les ${peakHour} h` : ""}</span>
+                </div>
+                <LevelBars values={byHour} labels={HOUR_LABELS} nowIndex={nowD.getHours()} selected={selHour} onSelect={setSelHour} height={72} />
+                <LevelLegend extra="· contorn blanc = l'hora d'ara · toca una barra per filtrar" />
+              </>
             )}
-            {totalDets > 0 && (
-              <div style={{ display: "flex", gap: 10, marginTop: 8, fontSize: 11, color: C.textMuted, flexWrap: "wrap" }}>
-                <span><span style={{ color: C.mossos }}>■</span> Baixa</span>
-                <span><span style={{ color: C.warning }}>■</span> Moderada</span>
-                <span><span style={{ color: C.danger }}>■</span> Alta</span>
-                <span><span style={{ color: C.accent }}>■</span> Ara / seleccionat</span>
-              </div>
-            )}
-            {selHour >= 0 && <div style={{ fontSize: 12, color: C.accent, marginTop: 6, textAlign: "center" }}>Filtrant per {selHour}:00h · {byHour[selHour]} deteccions — Toca per treure el filtre</div>}
+            {selHour >= 0 && <div onClick={() => setSelHour(-1)} style={{ fontSize: 12, color: C.accent, marginTop: 8, textAlign: "center", cursor: "pointer" }}>Mostrant només de {selHour} a {selHour + 1} h · {byHour[selHour]} avisos — toca aquí per treure el filtre</div>}
           </div>
 
-          {/* Gràfic per dia */}
-          <div style={{ background: C.surface, borderRadius: 12, padding: 14, border: `1px solid ${C.border}`, marginBottom: 10 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 10 }}>
-              <div style={{ fontSize: 14, fontWeight: 700, color: C.accent }}>Deteccions per dia de la setmana</div>
-              {peakDay >= 0 && <div style={{ fontSize: 11, color: C.textDim }}>màxim {maxD} {DAYS_FULL[peakDay]}</div>}
-            </div>
+          {/* Per dia de la setmana: AQUESTA SETMANA (real) i HISTÒRIC */}
+          <div style={{ background: C.surface, borderRadius: 12, padding: 14, border: `1px solid ${C.border}`, marginBottom: 10, textAlign: "left" }}>
+            <div style={{ fontSize: 14, fontWeight: 700, color: C.accent }}>📅 Avisos per dia de la setmana</div>
             {totalDets === 0 ? (
               <div style={{ fontSize: 13, color: C.textDim, textAlign: "center", padding: "12px 0" }}>Encara no hi ha dades</div>
             ) : (
-              <div style={{ display: "flex", gap: 4, alignItems: "flex-end", height: 90 }}>
-                {DAYS_ORDER_MON.map((d) => {
-                  const n = byDay[d];
-                  const isSel = selDay === d, isToday = d === new Date().getDay(), isPeak = d === peakDay;
-                  const ratio = maxD > 0 ? n / maxD : 0;
-                  const col = isSel || isToday ? C.accent : ratio > 0.66 ? C.danger : ratio > 0.33 ? C.warning : C.guardia;
-                  return (
-                    <div key={d} onClick={() => setSelDay(selDay === d ? -1 : d)} title={`${DAYS_FULL[d]} · ${n}`} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 3, cursor: "pointer" }}>
-                      <span style={{ fontSize: 11, fontWeight: 700, color: n > 0 ? C.text : C.textMuted, height: 13, lineHeight: "13px" }}>{n > 0 ? n : ""}</span>
-                      <div style={{ width: "100%", height: Math.round((n / maxD) * 52) + 2, background: col, borderRadius: "2px 2px 0 0", opacity: n === 0 ? 0.15 : isSel || isToday || isPeak ? 1 : 0.8, boxShadow: isSel ? `0 0 6px ${C.accent}` : "none", transition: "height 0.4s" }} />
-                      <span style={{ fontSize: 11, color: isSel ? C.accent : isToday ? C.accent : C.textDim, fontWeight: isToday ? 700 : 400 }}>{DAYS_SHORT[d]}</span>
-                    </div>
-                  );
-                })}
-              </div>
+              <>
+                <div style={{ fontSize: 12, fontWeight: 700, color: C.text, margin: "10px 0 6px", display: "flex", justifyContent: "space-between", gap: 8 }}>
+                  <span>Aquesta setmana · des de dilluns {fmtDate(wkStart).slice(0, 5)}</span>
+                  <span style={{ fontWeight: 400, color: C.textMuted }}>{avisos(weekTotal)}</span>
+                </div>
+                <LevelBars values={DAYS_ORDER_MON.map(d => weekDays[d])} labels={DAY_LABELS} nowIndex={DAYS_ORDER_MON.indexOf(nowD.getDay())} height={56} gap={6} />
+                <div style={{ fontSize: 12, fontWeight: 700, color: C.text, margin: "10px 0 6px", display: "flex", justifyContent: "space-between", gap: 8 }}>
+                  <span>Històric · {sinceTxt}</span>
+                  <span style={{ fontWeight: 400, color: C.textMuted }}>{peakDay >= 0 ? `més els ${dayPlural(peakDay)}` : ""}</span>
+                </div>
+                <LevelBars values={DAYS_ORDER_MON.map(d => byDay[d])} labels={DAY_LABELS} nowIndex={DAYS_ORDER_MON.indexOf(nowD.getDay())}
+                  selected={DAYS_ORDER_MON.indexOf(selDay)} onSelect={(i) => setSelDay(i < 0 ? -1 : DAYS_ORDER_MON[i])} height={72} gap={6} />
+                <LevelLegend extra="· contorn blanc = avui" />
+              </>
             )}
-            {selDay >= 0 && <div style={{ fontSize: 12, color: C.accent, marginTop: 6, textAlign: "center" }}>Filtrant per {DAYS_FULL[selDay]} · {byDay[selDay]} deteccions — Toca per treure el filtre</div>}
+            {selDay >= 0 && <div onClick={() => setSelDay(-1)} style={{ fontSize: 12, color: C.accent, marginTop: 8, textAlign: "center", cursor: "pointer" }}>Mostrant només els {dayPlural(selDay)} · {avisos(byDay[selDay])} — toca aquí per treure el filtre</div>}
           </div>
 
           {/* Top zones */}
           <div style={{ background: C.surface, borderRadius: 12, padding: 14, border: `1px solid ${C.border}`, marginBottom: 10 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 10 }}>
               <div style={{ fontSize: 14, fontWeight: 700, color: C.accent }}>Zones més actives</div>
-              <div style={{ fontSize: 10, color: C.textMuted }}>toca per veure detall</div>
+              <div style={{ fontSize: 10, color: C.textMuted }}>{sinceTxt} · toca per veure detall</div>
             </div>
+            {(zoneCount["Desconeguda"] || 0) > 0 && (
+              <div style={{ fontSize: 11.5, color: C.warning, marginBottom: 8 }}>{zoneCount["Desconeguda"]} avisos no diuen cap poble i no compten aquí: tria'ls el poble a Inici → Últimes deteccions.</div>
+            )}
             {topZones.length === 0 ? <div style={{ fontSize: 13, color: C.textDim, textAlign: "center" }}>Sense dades</div> :
               topZones.map(([zone, count], i) => (
                 <div key={i} onClick={() => onZoneTap && onZoneTap(zone)} style={{ marginBottom: 8, padding: "6px 8px", margin: "0 -8px 4px", borderRadius: 6, cursor: "pointer" }}>
@@ -329,7 +333,10 @@ export default function StatsTab({ detections, risk, onZoneTap, onDetTap }) {
 
           {/* Per tipus */}
           <div style={{ background: C.surface, borderRadius: 12, padding: 14, border: `1px solid ${C.border}`, marginBottom: 10 }}>
-            <div style={{ fontSize: 14, fontWeight: 700, color: C.accent, marginBottom: 10 }}>Per tipus de patrulla</div>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 10 }}>
+              <div style={{ fontSize: 14, fontWeight: 700, color: C.accent }}>Per tipus de patrulla</div>
+              <div style={{ fontSize: 10, color: C.textMuted }}>{sinceTxt}</div>
+            </div>
             {Object.entries(typeCount).filter(([, n]) => n > 0).map(([type, n]) => (
               <div key={type} style={{ display: "flex", justifyContent: "space-between", padding: "6px 0", borderBottom: `1px solid ${C.border}` }}>
                 <span style={{ fontSize: 14, color: PT[type]?.color || C.textDim }}>{PT[type]?.label || type}</span>

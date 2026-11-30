@@ -4,6 +4,9 @@ import MapTab from "./MapTab";
 import ZoneMap from "./ZoneMap";
 import { THEMES, ThemeContext, useC } from "./lib/themes";
 import { API, ZONES, MAP_ZONES, ptWith, DAYS_FULL, MONTHS, DAYS_ORDER_MON } from "./lib/constants";
+
+// Pobles per triar quan un avís no en diu cap (sense carreteres)
+const TOWN_IDS = MAP_ZONES.map((z) => z.id).filter((id) => !/^(N-|C-|A-)\d/.test(id)).sort((a, b) => a.localeCompare(b, "ca"));
 import { computeHourly, distKm } from "./lib/utils";
 import { zoneStatus, durText, pct, whenText, shortDate, agoText, hhmm } from "./lib/risk";
 import { useRadar } from "./lib/useRadar";
@@ -14,6 +17,9 @@ import FriendsManager from "./components/FriendsManager";
 import ConnectGroups from "./components/ConnectGroups";
 import MyKey from "./components/MyKey";
 import ZoneAlerts from "./components/ZoneAlerts";
+import BarkAlert from "./components/BarkAlert";
+import LevelBars, { LevelLegend } from "./components/LevelBars";
+import { fmtDate } from "./lib/levels";
 import ImportChat from "./components/ImportChat"; // PROVA TEMPORAL
 import ScreenshotReport from "./components/ScreenshotReport"; // PROVA TEMPORAL
 import PkPicker from "./components/PkPicker";
@@ -249,18 +255,17 @@ export default function App(){
     finally{setReporting(false);}
   };
 
-  // Distribució per hora de les deteccions d'una zona (per al gràfic del dashboard)
-  const computeHourly=(dets,zone)=>{
-    const out=Array(24).fill(0);
-    for(const d of dets){
-      if((d.zone_norm||d.zone)!==zone)continue;
-      if(!d.created_at)continue;
-      out[new Date(d.created_at).getHours()]++;
-    }
-    const max=Math.max(1,...out);
-    const norm={};
-    for(let h=0;h<24;h++)norm[h]=out[h]/max;
-    return norm;
+  // Poble d'un avís que no en deia cap (des d'Inici → Últimes deteccions)
+  const [detZoneMsg,setDetZoneMsg]=useState(null);
+  const setDetZone=async(d,zone)=>{
+    if(!zone)return;
+    try{
+      const r=await fetch(`${API}/api/detections/zone`,{method:"POST",headers:{"content-type":"application/json","x-ingest-token":apiToken},body:JSON.stringify({id:d.id,zone})});
+      const j=await r.json().catch(()=>({}));
+      if(!r.ok||!j.ok)throw new Error(j.reason||`error ${r.status}`);
+      setDetZoneMsg({id:d.id,ok:true,text:`✓ Desat a ${zone}`});
+      if(fetchRef.current)fetchRef.current();
+    }catch(e){setDetZoneMsg({id:d.id,ok:false,text:`⚠ ${e.message}`});}
   };
 
   // Restaura el caché local immediatament: l'app mostra dades encara que el
@@ -432,7 +437,6 @@ export default function App(){
 
   // Dades reals per al Dashboard
   const zoneDets=detections.filter(d=>(d.zone_norm||d.zone)===selectedZone);
-  const hourly=computeHourly(detections,selectedZone);
   // Comptadors per tipus a aquesta zona
   const zoneByType={mossos:0,guardia:0,local:0,unknown:0};
   zoneDets.forEach(d=>{zoneByType[d.patrol_type]=(zoneByType[d.patrol_type]||0)+1;});
@@ -566,8 +570,6 @@ export default function App(){
 
         {/* DASHBOARD — dades REALS de la BD */}
         {tab==="dashboard"&&(()=>{
-          const hourlyVals=Object.values(hourly);
-          const hourlyMax=Math.max(...hourlyVals);
           return(
             <div>
               {/* Controls actius ara: el més important, a dalt de tot */}
@@ -651,23 +653,25 @@ export default function App(){
                   })}
                 </div>
 
-                {/* Histograma d'hores REAL */}
-                {zoneDets.length>0&&hourlyMax>0&&(
-                  <div>
-                    <div style={{fontSize:11,color:C.textDim,marginBottom:5,textTransform:"uppercase",letterSpacing:"0.08em"}}>Distribució per hora · històric</div>
-                    <div style={{display:"flex",gap:2,alignItems:"flex-end",height:42,background:C.bg,padding:"4px 6px",borderRadius:6,border:`1px solid ${C.border}`}}>
-                      {Array.from({length:24},(_,h)=>{
-                        const v=hourly[h]||0;
-                        const isNow=h===curH;
-                        const col=v>0.66?C.danger:v>0.33?C.warning:C.success;
-                        return(<div key={h} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",gap:1}}>
-                          <div title={`${h}h`} style={{width:"100%",height:Math.round(v*32)+2,background:isNow?C.accent:(v>0?col:C.border),opacity:v>0||isNow?(isNow?1:0.85):0.25,borderRadius:"2px 2px 0 0",boxShadow:isNow?`0 0 4px ${C.accent}`:"none"}}/>
-                          {h%6===0&&<span style={{fontSize:8,color:C.textMuted}}>{h}</span>}
-                        </div>);
-                      })}
+                {/* Per hores: AVUI (real) i HISTÒRIC d'aquesta zona, separats */}
+                {zoneDets.length>0&&(()=>{
+                  const hist=Array(24).fill(0),today=Array(24).fill(0);
+                  const td=new Date().toDateString();
+                  let first=null;
+                  for(const d of zoneDets){ if(!d.created_at)continue; const dt=new Date(d.created_at); hist[dt.getHours()]++; if(dt.toDateString()===td)today[dt.getHours()]++; if(!first||dt<first)first=dt; }
+                  const labels=Array.from({length:24},(_,h)=>h%6===0?String(h):"");
+                  const nToday=today.reduce((a,b)=>a+b,0);
+                  const hdr={fontSize:11,color:C.textDim,margin:"8px 0 4px",textTransform:"uppercase",letterSpacing:"0.08em",display:"flex",justifyContent:"space-between"};
+                  return(
+                    <div>
+                      <div style={hdr}><span>Avui per hores</span><span style={{textTransform:"none",letterSpacing:0,color:C.textMuted}}>{nToday===1?"1 avís":nToday?`${nToday} avisos`:"cap avís avui"}</span></div>
+                      <LevelBars values={today} labels={labels} nowIndex={curH} height={36} showValues={false}/>
+                      <div style={hdr}><span>Històric per hores</span><span style={{textTransform:"none",letterSpacing:0,color:C.textMuted}}>{first?`des del ${fmtDate(first)}`:""}</span></div>
+                      <LevelBars values={hist} labels={labels} nowIndex={curH} height={44} showValues={false}/>
+                      <LevelLegend extra="· contorn = ara"/>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
                 {zoneDets.length===0&&(
                   <div style={{fontSize:12,color:C.textMuted,fontStyle:"italic"}}>Cap detecció encara en aquesta zona</div>
                 )}
@@ -693,6 +697,17 @@ export default function App(){
                       <span style={{fontSize:13,color:C.accent,flexShrink:0}}>{time}</span>
                     </div>
                     {d.raw_message&&<div style={{fontSize:13,color:C.textDim,fontStyle:"italic",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>"{d.raw_message.substring(0,55)}"</div>}
+                    {(d.zone_norm||d.zone)==="Desconeguda"&&apiToken&&(
+                      <label onClick={e=>e.stopPropagation()} style={{display:"flex",alignItems:"center",gap:6,marginTop:6,fontSize:12,color:C.warning}}>
+                        <span style={{flexShrink:0}}>📍 On és?</span>
+                        <select defaultValue="" onChange={e=>setDetZone(d,e.target.value)}
+                          style={{flex:1,minWidth:0,background:C.bg,color:C.text,border:`1px solid ${C.warning}`,borderRadius:6,padding:"4px 6px",fontSize:12,fontFamily:"inherit"}}>
+                          <option value="" disabled>Tria el poble…</option>
+                          {TOWN_IDS.map(t=><option key={t} value={t}>{t}</option>)}
+                        </select>
+                      </label>
+                    )}
+                    {detZoneMsg&&detZoneMsg.id===d.id&&<div style={{fontSize:11.5,color:detZoneMsg.ok?C.success:C.danger,marginTop:4}}>{detZoneMsg.text}</div>}
                   </div>
                 );
               })}
@@ -907,6 +922,9 @@ export default function App(){
             <Collapsible title="🔔 Avisos al mòbil (Telegram)" subtitle="Et diu quan hi ha un control a les teves zones" defaultOpen={false}>
               <ZoneAlerts apiToken={apiToken} extraZones={risk&&risk.zones?Object.keys(risk.zones):[]}/>
             </Collapsible>
+
+            {/* 🐕 Lladruc amb l'app tancada (Android, MacroDroid) */}
+            <BarkAlert apiToken={apiToken}/>
 
             {/* 🧪 PROVA TEMPORAL: importar xats exportats i captures de l'iPhone (components/ImportChat.jsx) */}
             <Collapsible title="📥 Importar xats i captures" subtitle="En prova · omple l'històric amb els xats dels grups" defaultOpen={false}>
@@ -1179,7 +1197,6 @@ export default function App(){
         const zoneDets = detections.filter(d=>(d.zone_norm||d.zone)===zoneName);
         const byHour = Array(24).fill(0);
         zoneDets.forEach(d=>{if(d.created_at)byHour[new Date(d.created_at).getHours()]++;});
-        const maxH = Math.max(...byHour, 1);
         const byType = {mossos:0,guardia:0,local:0,unknown:0};
         zoneDets.forEach(d=>{byType[d.patrol_type]=(byType[d.patrol_type]||0)+1;});
         const mapZone = MAP_ZONES.find(z=>z.id===zoneName);
@@ -1200,15 +1217,8 @@ export default function App(){
               {/* Mini gràfic per hora */}
               {zoneDets.length>0&&(<>
                 <div style={{fontSize:11,color:C.textDim,textTransform:"uppercase",letterSpacing:"0.1em",marginBottom:6}}>Distribució per hora</div>
-                <div style={{display:"flex",gap:2,alignItems:"flex-end",height:48,background:C.bg,padding:"6px 8px",borderRadius:8,border:`1px solid ${C.border}`,marginBottom:14}}>
-                  {byHour.map((n,h)=>{
-                    const v=n/maxH;
-                    const col=v>0.66?C.danger:v>0.33?C.warning:C.success;
-                    return(<div key={h} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",gap:1}}>
-                      <div style={{width:"100%",height:Math.round(v*36)+2,background:n>0?col:C.border,opacity:n>0?0.85:0.3,borderRadius:"2px 2px 0 0"}}/>
-                      {h%6===0&&<span style={{fontSize:8,color:C.textMuted}}>{h}</span>}
-                    </div>);
-                  })}
+                <div style={{background:C.bg,padding:"6px 8px 2px",borderRadius:8,border:`1px solid ${C.border}`,marginBottom:14}}>
+                  <LevelBars values={byHour} labels={Array.from({length:24},(_,h)=>h%6===0?String(h):"")} height={44} showValues={false}/>
                 </div>
 
                 {/* Per tipus de patrulla */}
