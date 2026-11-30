@@ -58,6 +58,16 @@ async function processMessages(env: Env, msgs: Msg[], source: BulkSource, group:
   res.ignored = msgs.length - items.length;
   if (!items.length) return res;
 
+  // Avisos sense poble: el poble per defecte del grup (Config → Els meus grups), si n'hi ha
+  const def = await env.DB.prepare("SELECT zone FROM group_zones WHERE name = ? ORDER BY updated_at DESC LIMIT 1")
+    .bind(group).first<{ zone: string }>().catch(() => null);
+  const defCoords = def ? ZONE_COORDS[def.zone] : null;
+  if (def && defCoords) {
+    for (const it of items) {
+      if (it.info && it.info.zone_norm === "Desconeguda") it.info = { ...it.info, zone: "(poble del grup)", zone_norm: def.zone, lat: defCoords[0], lng: defCoords[1] };
+    }
+  }
+
   const lo = new Date(items[0].t - DUP_MS).toISOString();
   const hi = new Date(items[items.length - 1].t + DUP_MS).toISOString();
   const [count, dets, evs] = await Promise.all([

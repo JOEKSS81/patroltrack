@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useC } from "../lib/themes";
-import { API } from "../lib/constants";
+import { API, MAP_ZONES } from "../lib/constants";
 
 // Gestió dels grups de WhatsApp i Telegram que alimenten l'app.
 // Els grups APAREIXEN SOLS: quan el mòbil d'algú (MacroDroid) en rep la primera
@@ -8,6 +8,8 @@ import { API } from "../lib/constants";
 // noms a mà ni s'afegeix cap bot (molts grups de Telegram no deixen entrar bots).
 
 const NICK_KEY = "pt_nick";
+// Pobles per triar com a «poble per defecte» d'un grup (sense carreteres)
+const TOWNS = MAP_ZONES.map((z) => z.id).filter((id) => !/^(N-|C-|A-)\d/.test(id)).sort((a, b) => a.localeCompare(b, "ca"));
 
 const SourceBadge = ({ source }) => {
   const wa = source === "whatsapp";
@@ -52,6 +54,20 @@ export default function GroupManager({ apiToken }) {
     }
     return () => { alive = false; };
   }, [apiToken, call]);
+
+  const [zoneMsg, setZoneMsg] = useState(null); // {key, text}
+  const setZone = async (g, zone) => {
+    const key = `${g.source}|${g.name}`;
+    setBusy(key); setZoneMsg(null);
+    try {
+      const d = await call("/api/group-zone", { source: g.source, name: g.name, zone });
+      setZoneMsg({ key, text: zone ? `✓ ${zone}${d.updated ? ` · ${d.updated} avisos d'abans actualitzats` : ""}` : "✓ Sense poble per defecte" });
+      await load();
+    } catch (e) {
+      setZoneMsg({ key, text: `⚠ ${e.message}` });
+    }
+    setBusy(null);
+  };
 
   const setStatus = async (g, status) => {
     setBusy(`${g.source}|${g.name}`);
@@ -120,7 +136,8 @@ export default function GroupManager({ apiToken }) {
         const key = `${g.source}|${g.name}`;
         const when = g.last_seen ? new Date(g.last_seen).toLocaleDateString("ca-ES", { day: "2-digit", month: "2-digit" }) : "—";
         return (
-          <div key={key} style={{ background: C.bg, border: `1px solid ${C.border}`, borderLeft: `3px solid ${C.success}`, borderRadius: 8, padding: "8px 10px", marginBottom: 6, display: "flex", alignItems: "center", gap: 8 }}>
+          <div key={key} style={{ background: C.bg, border: `1px solid ${C.border}`, borderLeft: `3px solid ${C.success}`, borderRadius: 8, padding: "8px 10px", marginBottom: 6 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontSize: 13, fontWeight: 700, color: C.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{g.name}</div>
               <div style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 3, fontSize: 11, color: C.textDim, flexWrap: "wrap" }}>
@@ -131,6 +148,20 @@ export default function GroupManager({ apiToken }) {
             </div>
             <button onClick={() => setStatus(g, "off")} disabled={busy === key} aria-label={`Deixar de seguir ${g.name}`}
               style={{ ...btn("transparent", C.textDim), border: `1px solid ${C.border}` }}>🗑 Ignorar</button>
+            </div>
+            {/* Poble per defecte: per als avisos d'aquest grup que no diuen cap poble */}
+            <label style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 6, fontSize: 11.5, color: C.textDim }}>
+              <span style={{ flexShrink: 0 }}>📍 Si no diu poble:</span>
+              <select value={g.default_zone || ""} disabled={busy === key} onChange={(e) => setZone(g, e.target.value)}
+                style={{ flex: 1, minWidth: 0, background: C.surface, color: g.default_zone ? C.text : C.textMuted, border: `1px solid ${g.default_zone ? C.accent : C.border}`, borderRadius: 6, padding: "4px 6px", fontSize: 12, fontFamily: "inherit" }}>
+                <option value="">— cap —</option>
+                {TOWNS.map((t) => <option key={t} value={t}>{t}</option>)}
+              </select>
+            </label>
+            {!g.default_zone && g.no_zone > 0 && (
+              <div style={{ fontSize: 11, color: C.warning, marginTop: 3 }}>{g.no_zone === 1 ? "1 avís d'aquest grup no diu cap poble i no surt al mapa" : `${g.no_zone} avisos d'aquest grup no diuen cap poble i no surten al mapa`}</div>
+            )}
+            {zoneMsg && zoneMsg.key === key && <div style={{ fontSize: 11, color: zoneMsg.text.startsWith("⚠") ? C.danger : C.success, marginTop: 3 }}>{zoneMsg.text}</div>}
           </div>
         );
       })}

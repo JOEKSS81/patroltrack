@@ -1,6 +1,6 @@
 // PatrolTrack — Cloudflare Worker API
 // Ingestion compatible con Tasker/WhatsApp y Telegram Bot API.
-import { extractPatrolInfo, classifyFollowUp, manualReportInfo, type FollowUp } from "./extractor";
+import { extractPatrolInfo, classifyFollowUp, manualReportInfo, ZONE_COORDS, type FollowUp } from "./extractor";
 import { buildModel, zoneProbsResponse, probabilityResponse, type DetRow, type EventRow, type Model } from "./risk";
 import { handleBulkIngest } from "./bulk"; // PROVA TEMPORAL: importar xats i captures
 
@@ -304,6 +304,60 @@ async function handleFollowUp(env: Env, fu: FollowUp, message: string, source: s
   return `followup_${fu.kind}`;
 }
 
+// ── Poble per defecte de cada grup ───────────────────────────────────────────
+// Els avisos d'un grup que no diuen cap poble van al poble triat per aquest grup.
+// Es marquen al camp "zone" per poder-los canviar o desfer si es canvia el poble.
+const GROUP_ZONE_MARK = "(poble del grup)";
+async function groupDefaultZone(env: Env, groupName: string): Promise<string | null> {
+  if (!groupName) return null;
+  try {
+    const r = await env.DB.prepare("SELECT zone FROM group_zones WHERE name = ? ORDER BY updated_at DESC LIMIT 1")
+      .bind(groupName).first<{ zone: string }>();
+    return r && ZONE_COORDS[r.zone] ? r.zone : null;
+  } catch { return null; } // taula encara no creada
+}
+
+async function handleGroupZoneSave(env: Env, req: Request, url: URL): Promise<Response> {
+  const who = await identify(req, env, url);
+  if (!who) return json({ ok: false, reason: "token invàlid" }, 401);
+  let body: unknown;
+  try { body = await req.json(); } catch { return json({ ok: false, reason: "JSON invàlid" }, 400); }
+  if (!isRecord(body)) return json({ ok: false, reason: "cos invàlid" }, 400);
+  const source = stringValue(body.source).trim().toLowerCase();
+  if (source !== "whatsapp" && source !== "telegram") return json({ ok: false, reason: "origen ha de ser whatsapp o telegram" }, 400);
+  const name = normalizeGroupName(source, stringValue(body.name));
+  if (GENERIC_GROUP_NAMES.has(name.toLowerCase()) || name.length < 2) return json({ ok: false, reason: "nom de grup invàlid" }, 400);
+  const zone = stringValue(body.zone).trim();
+  if (zone && !ZONE_COORDS[zone]) return json({ ok: false, reason: "poble desconegut" }, 400);
+  if (!who.admin) {
+    const own = await env.DB.prepare("SELECT 1 FROM user_groups WHERE owner = ? AND source = ? AND name = ?").bind(who.id, source, name).first();
+    if (!own) return json({ ok: false, reason: "aquest grup no és dels teus" }, 403);
+  }
+  let updated = 0;
+  if (zone) {
+    await env.DB.prepare(`
+      INSERT INTO group_zones (source, name, zone, set_by, updated_at) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT (source, name) DO UPDATE SET zone = excluded.zone, set_by = excluded.set_by, updated_at = excluded.updated_at
+    `).bind(source, name, zone, who.name, new Date().toISOString()).run();
+    // També els avisos d'abans d'aquest grup que no tenien poble (o tenien l'anterior per defecte)
+    const [lat, lng] = ZONE_COORDS[zone];
+    const r = await env.DB.prepare(`
+      UPDATE detections SET zone = ?, zone_norm = ?, lat = ?, lng = ?
+      WHERE group_name = ? AND (zone_norm = 'Desconeguda' OR zone = ?)
+    `).bind(GROUP_ZONE_MARK, zone, lat, lng, name, GROUP_ZONE_MARK).run();
+    updated = Number(r.meta?.changes ?? 0);
+  } else {
+    await env.DB.prepare("DELETE FROM group_zones WHERE source = ? AND name = ?").bind(source, name).run();
+    const r = await env.DB.prepare(`
+      UPDATE detections SET zone = 'Desconeguda', zone_norm = 'Desconeguda', lat = NULL, lng = NULL
+      WHERE group_name = ? AND zone = ?
+    `).bind(name, GROUP_ZONE_MARK).run();
+    updated = Number(r.meta?.changes ?? 0);
+  }
+  riskCache = null;
+  return json({ ok: true, source, name, zone: zone || null, updated });
+}
+
 async function storeDetection(
   env: Env,
   message: string,
@@ -312,8 +366,13 @@ async function storeDetection(
   telegramUpdateId?: number,
 ): Promise<{ stored: boolean; id: number | null; info: ReturnType<typeof extractPatrolInfo> }> {
   // Els avisos fets a mà (botó + de l'app) s'accepten si diuen una zona coneguda
-  const info = source === "manual" ? manualReportInfo(message) : extractPatrolInfo(message, source);
+  let info = source === "manual" ? manualReportInfo(message) : extractPatrolInfo(message, source);
   if (!info) return { stored: false, id: null, info: null };
+  // Sense poble: el del grup, si se n'ha triat un a Config → Els meus grups
+  if (info.zone_norm === "Desconeguda" && groupName) {
+    const def = await groupDefaultZone(env, groupName);
+    if (def) info = { ...info, zone: GROUP_ZONE_MARK, zone_norm: def, lat: ZONE_COORDS[def][0], lng: ZONE_COORDS[def][1] };
+  }
 
   const now = new Date();
   const { hour, dow } = lleidaHourAndDow(now);
@@ -803,7 +862,9 @@ async function handleGroupSettingsList(env: Env, req: Request, url: URL): Promis
   if (!who) return json({ ok: false, reason: "token invàlid" }, 401);
   const { results } = await env.DB.prepare(`
     SELECT g.source, g.name, g.status, g.added_by, g.first_seen, g.last_seen, g.hits,
-           (SELECT COUNT(*) FROM detections d WHERE d.group_name = g.name AND d.source = g.source) AS detections
+           (SELECT COUNT(*) FROM detections d WHERE d.group_name = g.name AND d.source = g.source) AS detections,
+           (SELECT COUNT(*) FROM detections d WHERE d.group_name = g.name AND d.zone_norm = 'Desconeguda') AS no_zone,
+           (SELECT z.zone FROM group_zones z WHERE z.source = g.source AND z.name = g.name) AS default_zone
     FROM user_groups g
     WHERE g.owner = ?
     ORDER BY CASE g.status WHEN 'pending' THEN 0 WHEN 'active' THEN 1 ELSE 2 END, g.last_seen DESC
@@ -1349,6 +1410,7 @@ export default {
       if (req.method === "GET" && url.pathname === "/api/group-settings") return await handleGroupSettingsList(env, req, url);
       if (req.method === "POST" && url.pathname === "/api/group-settings") return await handleGroupSettingsSave(env, req, url);
       if (req.method === "POST" && url.pathname === "/api/group-settings/delete") return await handleGroupSettingsDelete(env, req, url);
+      if (req.method === "POST" && url.pathname === "/api/group-zone") return await handleGroupZoneSave(env, req, url);
       if (req.method === "GET" && url.pathname === "/api/fuel") return await handleFuel(ctx);
       if (req.method === "POST" && url.pathname === "/api/fuel/alerts") return await handleFuelAlertCreate(env, req, ctx);
       if (req.method === "GET" && url.pathname === "/api/fuel/alerts") return await handleFuelAlertList(env, req, url);
