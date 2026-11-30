@@ -166,7 +166,10 @@ export default function ZoneMap({
   const proj = useMemo(() => {
     if (!zones.length) return null;
     const { w, h } = size;
-    const lats = zones.map(z => z.lat), lngs = zones.map(z => z.lng);
+    // L'encaix es fa amb les zones principals: els pobles petits ("minor") no estiren el marc
+    const main = zones.filter(z => !z.minor);
+    const base = main.length ? main : zones;
+    const lats = base.map(z => z.lat), lngs = base.map(z => z.lng);
     const latMin = Math.min(...lats), latMax = Math.max(...lats);
     const lngMin = Math.min(...lngs), lngMax = Math.max(...lngs);
     const padX = 36, padTop = 46, padBottom = 36; // espai per botó/badge (la fitxa ja va a sota del mapa)
@@ -198,6 +201,8 @@ export default function ZoneMap({
   if (!proj) return null;
   const { project, w, h } = proj;
   projRef.current = { project, w, h };
+  // Poble petit sense res a dir (sense %, sense avís, no triat): només un punt discret
+  const quiet = (z) => z.minor && !(probs[z.id] > 0) && !activeZones.includes(z.id) && z.id !== selected;
 
   // Posició d'usuari projectada (posició real; amb pan/zoom es pot explorar).
   // userOff = cau fora del marc per defecte (pista per reenquadrar).
@@ -295,6 +300,7 @@ export default function ZoneMap({
             (efecte flúor additiu sobre fons fosc). */}
         <g style={{ mixBlendMode: "screen" }}>
           {zones.map((z, zi) => {
+            if (quiet(z)) return null;
             const [x, y] = project(z.lat, z.lng);
             const p = probs[z.id] || 0;
             const col = colorFor(p);
@@ -328,6 +334,20 @@ export default function ZoneMap({
             es dibuixen a la capa additiva de dalt; aquí només el "store" central. */}
         {zones.map((z) => {
           const [x, y] = project(z.lat, z.lng);
+          if (quiet(z)) {
+            // Punt petit; el nom surt quan fas zoom (o el toques i passa a ser el triat)
+            return (
+              <g key={z.id} onClick={() => onSelect && onSelect(z.id)} style={{ cursor: "pointer" }}>
+                <circle cx={x} cy={y} r={12} fill="transparent" />
+                <circle cx={x} cy={y} r={3.2} fill={C.textDim} fillOpacity={0.75} stroke={C.bg} strokeWidth={1} />
+                {view.s >= 1.8 && (
+                  <text x={x} y={y - 7} textAnchor="middle" fontSize={11 / Math.min(view.s, 2.2) * 1.4} fontWeight="700" fill={C.textDim} stroke={C.bg} strokeWidth="0.6" paintOrder="stroke" style={{ pointerEvents: "none" }}>
+                    {z.label || z.id}
+                  </text>
+                )}
+              </g>
+            );
+          }
           const p = probs[z.id] || 0;
           const col = colorFor(p);
           const u = 13 + (Math.min(z.rKm || 5, 20) / 20) * 11;
