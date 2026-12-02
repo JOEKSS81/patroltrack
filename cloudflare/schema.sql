@@ -254,3 +254,11 @@ CREATE TABLE IF NOT EXISTS near_test (
     owner TEXT PRIMARY KEY,
     at    TEXT NOT NULL
 );
+
+-- Última llista bona de gasolineres (noms, coordenades i preus). Si el Ministeri no
+-- respon, l'app ensenya aquesta en lloc de quedar-se buida.
+CREATE TABLE IF NOT EXISTS fuel_snapshot (
+    id         INTEGER PRIMARY KEY,
+    fetched_at TEXT NOT NULL,
+    data       TEXT NOT NULL
+);

@@ -1080,10 +1080,15 @@ type FuelStation = {
   id: string; name: string; address: string; town: string; hours: string;
   lat: number | null; lng: number | null; prices: Record<string, number>;
 };
-type FuelData = { updated: string; count: number; stations: FuelStation[] };
+type FuelData = {
+  updated: string; count: number; stations: FuelStation[];
+  stale?: boolean;        // el Ministeri no respon: és l'última llista bona guardada
+  fetched_at?: string;    // quan es va obtenir aquesta llista
+};
 
 async function fetchFuelData(): Promise<FuelData> {
-  const upstream = await fetch(FUEL_SOURCE, { headers: { accept: "application/json" } });
+  // El Ministeri de vegades tarda molt o cau: no esperem més de 20 s
+  const upstream = await fetch(FUEL_SOURCE, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(20_000) });
   if (!upstream.ok) throw new Error(`font no disponible (${upstream.status})`);
   const raw: unknown = await upstream.json();
   if (!isRecord(raw) || !Array.isArray(raw.ListaEESSPrecio)) throw new Error("format inesperat");
@@ -1108,23 +1113,37 @@ async function fetchFuelData(): Promise<FuelData> {
 }
 
 // Llegeix de la memòria cau (30 min) o del Ministeri, i desa el resultat a la cau.
-async function getFuelData(ctx: ExecutionContext): Promise<FuelData> {
-  // `lib` DOM no coneix caches.default; als Workers sí que existeix.
+async function getFuelData(env: Env, ctx: ExecutionContext): Promise<FuelData> {
   const cache = (caches as unknown as { default: Cache }).default;
   const cacheKey = new Request("https://patroltrack.internal/api/fuel-v1");
   const hit = await cache.match(cacheKey);
   if (hit) return await hit.json() as FuelData;
-  const data = await fetchFuelData();
-  const res = new Response(JSON.stringify(data), {
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": `public, max-age=${FUEL_CACHE_SECONDS}` },
-  });
-  ctx.waitUntil(cache.put(cacheKey, res));
-  return data;
+  const put = (data: FuelData, seconds: number) => ctx.waitUntil(cache.put(cacheKey, new Response(JSON.stringify(data), {
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": `public, max-age=${seconds}` },
+  })));
+  try {
+    const data = { ...(await fetchFuelData()), fetched_at: new Date().toISOString() };
+    put(data, FUEL_CACHE_SECONDS);
+    // Còpia de l'última llista bona, per quan el Ministeri caigui
+    ctx.waitUntil(env.DB.prepare(`
+      INSERT INTO fuel_snapshot (id, fetched_at, data) VALUES (1, ?, ?)
+      ON CONFLICT (id) DO UPDATE SET fetched_at = excluded.fetched_at, data = excluded.data
+    `).bind(data.fetched_at, JSON.stringify(data)).run().catch((e) => console.error("fuel_snapshot", e)));
+    return data;
+  } catch (error) {
+    console.error("Ministeri no disponible", error);
+    const row = await env.DB.prepare("SELECT fetched_at, data FROM fuel_snapshot WHERE id = 1")
+      .first<{ fetched_at: string; data: string }>().catch(() => null);
+    if (!row) throw error;
+    const data: FuelData = { ...(JSON.parse(row.data) as FuelData), stale: true, fetched_at: row.fetched_at };
+    put(data, 120); // es torna a provar el Ministeri d'aquí a 2 min
+    return data;
+  }
 }
 
-async function handleFuel(ctx: ExecutionContext): Promise<Response> {
+async function handleFuel(env: Env, ctx: ExecutionContext): Promise<Response> {
   try {
-    const data = await getFuelData(ctx);
+    const data = await getFuelData(env, ctx);
     return new Response(JSON.stringify(data), {
       headers: {
         "content-type": "application/json; charset=utf-8",
@@ -1283,7 +1302,7 @@ async function handleFuelAlertCreate(env: Env, req: Request, ctx: ExecutionConte
   if (!phone) return json({ ok: false, reason: "telèfon invàlid (ex. 612345678 o +34612345678)" }, 400);
   if (!stationId || !FUEL_FIELDS[fuel]) return json({ ok: false, reason: "gasolinera o carburant invàlid" }, 400);
 
-  const data = await getFuelData(ctx);
+  const data = await getFuelData(env, ctx);
   const st = data.stations.find((s) => s.id === stationId);
   const price = st?.prices[fuel];
   if (!st || price == null) return json({ ok: false, reason: "aquesta gasolinera no ven aquest carburant" }, 404);
@@ -1431,7 +1450,9 @@ async function handleFuelTrend(env: Env, url: URL): Promise<Response> {
 }
 
 async function runFuelAlerts(env: Env, ctx: ExecutionContext): Promise<void> {
-  const data = await getFuelData(ctx);
+  const data = await getFuelData(env, ctx);
+  // Preus antics (el Ministeri no respon): ni es desen com a d'avui ni fan saltar avisos
+  if (data.stale) return;
   try { await recordFuelDaily(env, data); } catch (error) { console.error("recordFuelDaily failed", error); }
   const { results } = await env.DB.prepare("SELECT * FROM fuel_alerts").all<FuelAlertRow>();
   if (!results.length) return;
@@ -1504,7 +1525,7 @@ export default {
       if (req.method === "POST" && url.pathname === "/api/detections/zone") return await handleDetectionZone(env, req, url);
       if (req.method === "GET" && url.pathname === "/api/near") return await handleNear(env, req, url);
       if (req.method === "POST" && url.pathname === "/api/near-test") return await handleNearTest(env, req, url);
-      if (req.method === "GET" && url.pathname === "/api/fuel") return await handleFuel(ctx);
+      if (req.method === "GET" && url.pathname === "/api/fuel") return await handleFuel(env, ctx);
       if (req.method === "POST" && url.pathname === "/api/fuel/alerts") return await handleFuelAlertCreate(env, req, ctx);
       if (req.method === "GET" && url.pathname === "/api/fuel/alerts") return await handleFuelAlertList(env, req, url);
       if (req.method === "POST" && url.pathname === "/api/fuel/alerts/delete") return await handleFuelAlertDelete(env, req, url);

@@ -61,17 +61,30 @@ function slimMinistry(raw) {
   return { updated: raw?.Fecha || "", count: stations.length, stations };
 }
 
+// Última llista bona guardada al mòbil: si el servidor i el Ministeri fallen alhora,
+// s'ensenya aquesta (amb un avís) en lloc de deixar la pestanya buida.
+const LAST_KEY = "pt_fuel_last";
+const saveLast = (d) => { try { localStorage.setItem(LAST_KEY, JSON.stringify({ ...d, fetched_at: d.fetched_at || new Date().toISOString() })); } catch { /* massa gran o sense espai */ } };
+
 async function loadFuel() {
   try {
     const r = await fetch(`${API}/api/fuel`);
     if (r.ok) {
       const d = await r.json();
-      if (Array.isArray(d.stations) && d.stations.length) return d;
+      if (Array.isArray(d.stations) && d.stations.length) { if (!d.stale) saveLast(d); return d; }
     }
   } catch { /* prova la font directa */ }
-  const r = await fetch(MINISTRY_URL);
-  if (!r.ok) throw new Error(`Ministeri ${r.status}`);
-  return slimMinistry(await r.json());
+  try {
+    const r = await fetch(MINISTRY_URL);
+    if (!r.ok) throw new Error(`Ministeri ${r.status}`);
+    const d = slimMinistry(await r.json());
+    if (d.stations.length) { saveLast(d); return d; }
+    throw new Error("el Ministeri no ha enviat cap gasolinera");
+  } catch (e) {
+    const last = readLS(LAST_KEY, null);
+    if (last && Array.isArray(last.stations) && last.stations.length) return { ...last, stale: true };
+    throw new Error(`El servei de preus del Ministeri no respon ara mateix (${e.message}). Torna-ho a provar d'aquí a una estona.`, { cause: e });
+  }
 }
 
 const readLS = (k, fallback) => {
@@ -439,6 +452,13 @@ export default function FuelTab({ apiToken = "" }) {
 
       {loading && !data && <div style={{ ...card, color: C.textDim, fontSize: 13 }}>Carregant preus…</div>}
       {error && <div style={{ ...card, color: C.danger, fontSize: 13 }}>⚠ {error} <button onClick={refresh} style={{ marginLeft: 6, cursor: "pointer" }}>Reintenta</button></div>}
+      {data && data.stale && (
+        <div style={{ ...card, borderColor: C.warning, color: C.warning, fontSize: 12.5, lineHeight: 1.5 }}>
+          ⚠ El servei de preus del Ministeri no respon ara mateix. T'ensenyo l'última llista bona
+          {data.fetched_at ? <> (de les <b>{new Date(data.fetched_at).toLocaleString("ca-ES", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</b>)</> : null}: els preus poden haver canviat.
+          <button onClick={refresh} style={{ marginLeft: 6, cursor: "pointer" }}>Reintenta</button>
+        </div>
+      )}
 
       {list.slice(0, 40).map((s, i) => (
         <div key={s.id} onClick={() => setFocus({ lat: s.lat, lng: s.lng, k: Date.now() })}
