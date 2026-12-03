@@ -2,6 +2,7 @@
 // Ingestion compatible con Tasker/WhatsApp y Telegram Bot API.
 import { extractPatrolInfo, classifyFollowUp, manualReportInfo, ZONE_COORDS, type FollowUp } from "./extractor";
 import { buildModel, zoneProbsResponse, probabilityResponse, type DetRow, type EventRow, type Model } from "./risk";
+import { messageKey, duplicateWindowMs, SHORT_DUPLICATE_MS } from "./dedupe";
 import { handleBulkIngest } from "./bulk"; // PROVA TEMPORAL: importar xats i captures
 
 export interface Env {
@@ -198,23 +199,17 @@ async function handleIngestCheck(env: Env, req: Request, url: URL): Promise<Resp
   });
 }
 
-// Clau de comparació d'un missatge: minúscules, sense accents, emojis ni puntuació, i
-// espais compactats. Així "Mossos a Sort!!" i "mossos a sort" compten com el mateix.
-function messageKey(text: string): string {
-  return text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-}
-
 // El mateix avís sovint es copia o reenvia a diversos grups (i WhatsApp torna a publicar
-// la notificació agrupada hores després). Es considera repetit si ja s'ha desat un avís
-// amb el mateix text, de QUALSEVOL grup o font, en les darreres 12 hores.
-const DUPLICATE_WINDOW_MS = 12 * 3600 * 1000;
+// la notificació agrupada hores o un dia després). Es considera repetit si ja s'ha desat
+// un avís amb el mateix text, de QUALSEVOL grup o font: 12 h si és curt, 3 dies si és
+// llarg i concret (vegeu dedupe.ts).
+const DUPLICATE_WINDOW_MS = SHORT_DUPLICATE_MS;
 async function findRecentDuplicate(env: Env, message: string): Promise<{ id: number; group_name: string | null; source: string } | null> {
   const key = messageKey(message);
   if (!key) return null;
-  const since = new Date(Date.now() - DUPLICATE_WINDOW_MS).toISOString();
+  const since = new Date(Date.now() - duplicateWindowMs(key)).toISOString();
   const rs = await env.DB.prepare(
-    "SELECT id, group_name, source, raw_message FROM detections WHERE created_at > ? ORDER BY created_at DESC LIMIT 300",
+    "SELECT id, group_name, source, raw_message FROM detections WHERE created_at > ? ORDER BY created_at DESC LIMIT 500",
   ).bind(since).all<{ id: number; group_name: string | null; source: string; raw_message: string | null }>();
   return (rs.results ?? []).find((r) => r.raw_message != null && messageKey(r.raw_message) === key) ?? null;
 }
@@ -604,7 +599,7 @@ async function handleIngest(env: Env, req: Request, ctx?: ExecutionContext): Pro
     });
   }
 
-  // Repetits: mateix text ja desat en 12 h, de qualsevol grup (vegeu findRecentDuplicate).
+  // Repetits: mateix text ja desat (12 h, o 3 dies si és llarg), de qualsevol grup (vegeu findRecentDuplicate).
   // Si arriba per un altre grup, es compta (més grups = avís més creïble).
   const original = sourceRaw !== "manual" ? await findRecentDuplicate(env, message) : null;
   if (original) {
