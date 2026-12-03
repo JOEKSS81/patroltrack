@@ -117,3 +117,48 @@ test("Rialp i Isona al seu lloc (no a 10 km)", () => {
   const i = extractPatrolInfo("Mossos a Isona", "whatsapp")!;
   assert.ok(Math.abs(i.lat! - 42.118) < 0.01);
 });
+
+// Faltes d'ortografia: han d'entrar igualment
+test("faltes d'ortografia: avisos que entren", () => {
+  const casos: [string, string][] = [
+    ["Mosos cruce Rodes dins coche", "mossos"],
+    ["Mosos a Sort", "mossos"],
+    ["mossus a la rotonda de Sort", "mossos"],
+    ["Mpssos a Rialp", "mossos"],
+    ["Mossso parats a Gerri", "mossos"],
+    ["Guardia sivil a la entrada de Tremp", "guardia"],
+    ["guadia civil sortida Sort", "guardia"],
+    ["Polisia a la rotonda de Sort", "unknown"],
+    ["Contol a Sort", "unknown"],
+    ["cntrol alcoholemia a Gerri", "unknown"],
+    ["Kontrol a la C-13", "unknown"],
+    ["patruya a Llavorsí", "unknown"],
+    ["Alcolemia a l'entrada de Sort", "unknown"],
+    ["Guardies civils a Rialp", "guardia"],
+  ];
+  for (const [msg, tipus] of casos) {
+    const r = extractPatrolInfo(msg, "whatsapp");
+    assert.ok(r, `hauria d'entrar: ${msg}`);
+    assert.equal(r.patrol_type, tipus, msg);
+  }
+});
+
+// Paraules de debò que s'assemblen a "mossos", "guàrdia"...: no són avisos
+test("faltes d'ortografia: paraules reals que no fan saltar", () => {
+  for (const msg of [
+    "Els gossos borden molt a Sort",
+    "Tinc mal als ossos, vaig cap a Sort",
+    "Cabells rossos a la perruqueria de Sort",
+    "Guarda-ho a la nevera de Sort",
+    "Les mosses de Rialp fan sopar",
+    "Hi ha mostos nous a la cooperativa de Sort",
+    "Farem una festa a Sort dissabte",
+  ]) assert.equal(extractPatrolInfo(msg, "whatsapp"), null, msg);
+});
+
+test("Rodés i Embonui", () => {
+  assert.equal(extractPatrolInfo("Mosos cruce Rodes dins coche", "whatsapp")?.zone_norm, "Rodés");
+  assert.equal(extractPatrolInfo("Control embonui", "whatsapp")?.zone_norm, "Embonui");
+  // "rodes" d'un cotxe no és el poble
+  assert.notEqual(extractPatrolInfo("Mossos a Sort mirant les rodes dels cotxes", "whatsapp")?.zone_norm, "Rodés");
+});

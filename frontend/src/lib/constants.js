@@ -30,7 +30,7 @@ export const ZONES = [
   "Santa Linya","Gerri de la Sal","Tírvia","Montblanc",
   // Valls del Pallars Sobirà i Alt Urgell
   "Vall Ferrera (Alins)","Àreu","Vall de Cardós","Tavascan","La Guingueta d'Àneu",
-  "Espot","Escaló","Llessui","Senterada","Salàs de Pallars","Coll de Nargó","Talarn","Baró",
+  "Espot","Escaló","Llessui","Senterada","Salàs de Pallars","Coll de Nargó","Talarn","Baró","Rodés","Embonui",
   "Adrall","Castellciutat","Noves de Segre","Pont de Bar","Martinet",
 ];
 
@@ -102,6 +102,8 @@ export const MAP_ZONES = [
   { id: "Noves de Segre",        label: "Noves",     lat: 42.2939, lng: 1.3422, rKm: 3, minor: true },
   { id: "Talarn",                label: "Talarn",    lat: 42.1855, lng: 0.9008, rKm: 3, minor: true },
   { id: "Baró",                  label: "Baró",      lat: 42.3596, lng: 1.0796, rKm: 3, minor: true },
+  { id: "Rodés",                 label: "Rodés",     lat: 42.4550, lng: 1.1489, rKm: 2, minor: true },
+  { id: "Embonui",               label: "Embonui",   lat: 42.3925, lng: 1.1402, rKm: 2, minor: true },
 ];
 
 // Tipus de patrulla. Els colors s'agafen del tema, només l'estructura és constant.
