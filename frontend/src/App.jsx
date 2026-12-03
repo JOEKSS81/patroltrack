@@ -18,6 +18,7 @@ import ConnectGroups from "./components/ConnectGroups";
 import MyKey from "./components/MyKey";
 import ZoneAlerts from "./components/ZoneAlerts";
 import BarkAlert from "./components/BarkAlert";
+import AudioIngest from "./components/AudioIngest";
 import LevelBars, { LevelLegend } from "./components/LevelBars";
 import { fmtDate } from "./lib/levels";
 import ImportChat from "./components/ImportChat"; // PROVA TEMPORAL
@@ -933,6 +934,9 @@ export default function App(){
 
             {/* 🐕 Lladruc amb l'app tancada (Android, MacroDroid) */}
             <BarkAlert apiToken={apiToken}/>
+
+            {/* 🎤 Missatges de veu dels grups → text (Android, MacroDroid) */}
+            <AudioIngest apiToken={apiToken} admin={!!me?.admin}/>
 
             {/* 🧪 PROVA TEMPORAL: importar xats exportats i captures de l'iPhone (components/ImportChat.jsx) */}
             <Collapsible title="📥 Importar xats i captures" subtitle="En prova · omple l'històric amb els xats dels grups" defaultOpen={false}>
