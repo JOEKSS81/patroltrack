@@ -2,6 +2,7 @@
 // Ingestion compatible con Tasker/WhatsApp y Telegram Bot API.
 import { extractPatrolInfo, classifyFollowUp, manualReportInfo, ZONE_COORDS, type FollowUp } from "./extractor";
 import { buildModel, zoneProbsResponse, probabilityResponse, type DetRow, type EventRow, type Model } from "./risk";
+import { messageKey, duplicateWindowMs, SHORT_DUPLICATE_MS, senderFromTitle, senderHash, SENDER_WINDOW_MS } from "./dedupe";
 import { handleBulkIngest } from "./bulk"; // PROVA TEMPORAL: importar xats i captures
 
 export interface Env {
@@ -21,6 +22,7 @@ type IngestBody = { message?: unknown; group_name?: unknown; source?: unknown };
 type TelegramChat = { id?: number | string; type?: string; title?: string; username?: string };
 type TelegramMessage = {
   text?: unknown;
+  from?: { id?: number };
   caption?: unknown;
   chat?: TelegramChat;
   message_thread_id?: number;
@@ -198,28 +200,63 @@ async function handleIngestCheck(env: Env, req: Request, url: URL): Promise<Resp
   });
 }
 
-// Clau de comparació d'un missatge: minúscules, sense accents, emojis ni puntuació, i
-// espais compactats. Així "Mossos a Sort!!" i "mossos a sort" compten com el mateix.
-function messageKey(text: string): string {
-  return text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-}
-
 // El mateix avís sovint es copia o reenvia a diversos grups (i WhatsApp torna a publicar
-// la notificació agrupada hores després). Es considera repetit si ja s'ha desat un avís
-// amb el mateix text, de QUALSEVOL grup o font, en les darreres 12 hores.
-const DUPLICATE_WINDOW_MS = 12 * 3600 * 1000;
+// la notificació agrupada hores o un dia després). Es considera repetit si ja s'ha desat
+// un avís amb el mateix text, de QUALSEVOL grup o font: 12 h si és curt, 3 dies si és
+// llarg i concret (vegeu dedupe.ts).
+const DUPLICATE_WINDOW_MS = SHORT_DUPLICATE_MS;
 async function findRecentDuplicate(env: Env, message: string): Promise<{ id: number; group_name: string | null; source: string } | null> {
   const key = messageKey(message);
   if (!key) return null;
-  const since = new Date(Date.now() - DUPLICATE_WINDOW_MS).toISOString();
+  const since = new Date(Date.now() - duplicateWindowMs(key)).toISOString();
   const rs = await env.DB.prepare(
-    "SELECT id, group_name, source, raw_message FROM detections WHERE created_at > ? ORDER BY created_at DESC LIMIT 300",
+    "SELECT id, group_name, source, raw_message FROM detections WHERE created_at > ? ORDER BY created_at DESC LIMIT 500",
   ).bind(since).all<{ id: number; group_name: string | null; source: string; raw_message: string | null }>();
   return (rs.results ?? []).find((r) => r.raw_message != null && messageKey(r.raw_message) === key) ?? null;
 }
 async function isRecentDuplicate(env: Env, message: string): Promise<boolean> {
   return (await findRecentDuplicate(env, message)) !== null;
+}
+
+// Comprovació DESPRÉS de desar un avís: és la repetició d'un altre?
+//  a) el mateix text ha entrat alhora per dos grups: les dues peticions es creuen i
+//     cap veu l'altra abans de desar (passava amb la mateixa persona a 2 grups);
+//  b) la mateixa persona (empremta) ha avisat del mateix poble fa menys de 30 min,
+//     encara que ho hagi escrit diferent.
+// Es desa primer i es mira després: de dos avisos simultanis sempre en queda el primer.
+// Si és repetit, s'esborra el nou i es retorna l'original.
+type Original = { id: number; group_name: string | null; source: string };
+async function dropIfRepeat(env: Env, id: number, message: string, zone: string, sender: string | null): Promise<Original | null> {
+  try {
+    const now = Date.now();
+    if (sender) {
+      await env.DB.prepare("INSERT OR IGNORE INTO detection_senders (detection_id, sender_hash, zone_norm, created_at) VALUES (?, ?, ?, ?)")
+        .bind(id, sender, zone, new Date(now).toISOString()).run();
+    }
+    const key = messageKey(message);
+    const rs = await env.DB.prepare(
+      "SELECT id, group_name, source, raw_message FROM detections WHERE id < ? AND created_at > ? ORDER BY id DESC LIMIT 50",
+    ).bind(id, new Date(now - 10 * 60_000).toISOString()).all<Original & { raw_message: string | null }>();
+    let original: Original | null = (rs.results ?? []).find((r) => r.raw_message != null && messageKey(r.raw_message) === key) ?? null;
+    if (!original && sender) {
+      original = await env.DB.prepare(`
+        SELECT d.id, d.group_name, d.source FROM detection_senders s JOIN detections d ON d.id = s.detection_id
+        WHERE s.sender_hash = ? AND s.detection_id < ? AND s.zone_norm = ? AND s.created_at > ?
+        ORDER BY s.detection_id DESC LIMIT 1
+      `).bind(sender, id, zone, new Date(now - SENDER_WINDOW_MS).toISOString()).first<Original>();
+    }
+    if (!original) return null;
+    await env.DB.batch([
+      // el que ja s'hagi enganxat al repetit (ecos d'altres grups) passa a l'original
+      env.DB.prepare("UPDATE patrol_events SET detection_id = ? WHERE detection_id = ?").bind(original.id, id),
+      env.DB.prepare("DELETE FROM detection_senders WHERE detection_id = ?").bind(id),
+      env.DB.prepare("DELETE FROM detections WHERE id = ?").bind(id),
+    ]);
+    return { id: original.id, group_name: original.group_name, source: original.source };
+  } catch (error) {
+    console.error("dropIfRepeat failed", error);
+    return null;
+  }
 }
 
 // ── Seguiment dels controls (patrol_events) ──────────────────────────────────
@@ -604,7 +641,7 @@ async function handleIngest(env: Env, req: Request, ctx?: ExecutionContext): Pro
     });
   }
 
-  // Repetits: mateix text ja desat en 12 h, de qualsevol grup (vegeu findRecentDuplicate).
+  // Repetits: mateix text ja desat (12 h, o 3 dies si és llarg), de qualsevol grup (vegeu findRecentDuplicate).
   // Si arriba per un altre grup, es compta (més grups = avís més creïble).
   const original = sourceRaw !== "manual" ? await findRecentDuplicate(env, message) : null;
   if (original) {
@@ -629,6 +666,17 @@ async function handleIngest(env: Env, req: Request, ctx?: ExecutionContext): Pro
     await logIngestHit(env, outcome ?? "not_patrol", sourceRaw, groupName, message, who.id);
     if (outcome && outcome !== "followup_duplicate") return json({ ok: true, stored: false, follow_up: fu?.kind, outcome });
     return json({ ok: true, stored: false, reason: "no és una alerta de patrulla" });
+  }
+  // Repetit que no s'ha vist abans de desar (simultani, o la mateixa persona a un altre grup)
+  if (result.id != null && sourceRaw === "whatsapp") {
+    const who_ = senderFromTitle(stringValue(body.group_name));
+    const sender = who_ ? await senderHash(env.INGEST_TOKEN ?? "", who_) : null;
+    const original = await dropIfRepeat(env, result.id, message, result.info?.zone_norm ?? "", sender);
+    if (original) {
+      await recordEcho(env, original, sourceRaw, groupName);
+      await logIngestHit(env, "duplicate", sourceRaw, groupName, message, who.id);
+      return json({ ok: true, stored: false, duplicate: true, reason: "avís repetit (mateixa persona o simultani)" });
+    }
   }
   riskCache = null;
   await logIngestHit(env, "stored", sourceRaw, groupName, message, who.id);
@@ -759,6 +807,16 @@ async function handleTelegramWebhook(env: Env, req: Request): Promise<Response> 
   if (!result.stored) {
     await logTelegramHit(env, "duplicate", { chat_id: chatId, chat_title: chatTitle });
     return json({ ok: true, stored: false, duplicate: true });
+  }
+  if (result.id != null) {
+    const fromId = Number.isSafeInteger(msg.from?.id) ? msg.from?.id : null;
+    const sender = fromId != null ? await senderHash(env.INGEST_TOKEN ?? "", `tg:${fromId}`) : null;
+    const original = await dropIfRepeat(env, result.id, text, result.info.zone_norm, sender);
+    if (original) {
+      await recordEcho(env, original, "telegram", groupName);
+      await logTelegramHit(env, "duplicate", { chat_id: chatId, chat_title: chatTitle });
+      return json({ ok: true, stored: false, duplicate: true });
+    }
   }
   riskCache = null;
   await logTelegramHit(env, "stored", { chat_id: chatId, chat_title: chatTitle, text });
@@ -1005,6 +1063,7 @@ async function handleDetectionDelete(env: Env, req: Request, url: URL): Promise<
   const [r] = await env.DB.batch([
     env.DB.prepare("DELETE FROM detections WHERE id = ?").bind(id),
     env.DB.prepare("DELETE FROM patrol_events WHERE detection_id = ?").bind(id),
+    env.DB.prepare("DELETE FROM detection_senders WHERE detection_id = ?").bind(id),
   ]);
   riskCache = null;
   return json({ ok: true, deleted: r.meta?.changes ?? 0 });

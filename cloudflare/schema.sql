@@ -262,3 +262,13 @@ CREATE TABLE IF NOT EXISTS fuel_snapshot (
     fetched_at TEXT NOT NULL,
     data       TEXT NOT NULL
 );
+
+-- Qui ha penjat cada avís, en forma d'empremta (mai el nom). Serveix per no comptar
+-- com a nou l'avís que la mateixa persona penja a diversos grups.
+CREATE TABLE IF NOT EXISTS detection_senders (
+    detection_id INTEGER PRIMARY KEY,
+    sender_hash  TEXT NOT NULL,
+    zone_norm    TEXT,
+    created_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_detection_senders_hash ON detection_senders (sender_hash, created_at);
