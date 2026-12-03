@@ -18,3 +18,7 @@ database_id = "3f55e731-9cb8-4940-a390-309fea018e6b"
 # Cada 30 min: revisa els preus de carburant i envia els avisos SMS (pestanya Benzina).
 [triggers]
 crons = ["*/30 * * * *"]
+
+# Workers AI: passa a text els missatges de veu dels grups (/api/ingest-audio)
+[ai]
+binding = "AI"

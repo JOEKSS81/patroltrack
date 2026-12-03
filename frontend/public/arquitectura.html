@@ -158,6 +158,7 @@
         <div class="d">
           <ul class="sub">
             <li><b>📲 Connecta els teus grups</b>. 🤖 <b>Android:</b> instal·les MacroDroid, et baixes la macro de WhatsApp i/o Telegram (ja porta la teva clau), la importes a MacroDroid (☰ → Exportar/Importar → Importar) i ho comproves amb el botó de prova. Si cal, també es pot crear a mà amb les dades que hi surten. 🍎 <b>iPhone:</b> t'explica la drecera per enviar un missatge des del mateix WhatsApp. El més pràctic, però, és la captura amb el <b>+</b>.</li>
+            <li><b>🎤 Missatges de veu dels grups</b> (🤖 Android). Quan algú envia un àudio a un grup que segueixes, una segona macro de MacroDroid l'envia a PatrolTrack, que el passa a text i el tracta com un missatge escrit (surt amb 🎤 al davant). L'àudio no es guarda, només el text, i els xats privats no s'envien mai. Hi ha un botó per provar-ho amb qualsevol àudio.</li>
             <li><b>🔔 Avisos al mòbil:</b> enllaces Telegram, tries zones i el bot t'escriu quan hi ha un control (i quan ha marxat).</li>
             <li><b>📥 Importar xats:</b> puges un xat exportat per omplir l'històric. 🍎 A l'iPhone, també la drecera de captura amb doble toc.</li>
             <li><b>👥 Els meus grups</b> (sobretot 🤖 Android): els xats nous surten com a <i>pendents</i>. Toca <b>Seguir</b> als grups d'avisos i <b>Ignorar</b> als xats privats; dels ignorats no es guarda res.</li>
@@ -198,6 +199,7 @@
         <div class="t">📥 Fonts</div>
         <ul>
           <li><b>MacroDroid</b> (Android): notificació de WhatsApp/Telegram → <code>POST /api/ingest</code></li>
+          <li><b>Notes de veu</b> (Android): MacroDroid copia l'àudio → <code>POST /api/ingest-audio</code> → Workers AI (Whisper) → text → mateix circuit</li>
           <li><b>iPhone</b>: captura → OCR al navegador → <code>POST /api/ingest-bulk</code> · Drecera → <code>/api/ingest</code></li>
           <li><b>Bot de Telegram</b> en grups → <code>POST /api/telegram-webhook</code></li>
           <li><b>Botó +</b> (manual) · <b>xat exportat</b> (.txt/.zip) → <code>/api/ingest-bulk</code></li>
@@ -267,6 +269,7 @@
     <table>
       <tr><th>Ruta</th><th>Per a què</th></tr>
       <tr><td><code>POST /api/ingest</code></td><td>Un missatge (MacroDroid, drecera, botó +)</td></tr>
+      <tr><td><code>POST /api/ingest-audio</code></td><td>Una nota de veu (cos = l'àudio; <code>?group_name=</code>). Només grups actius; el mateix fitxer en 12 h no es torna a transcriure. <code>?preview=1</code>: només retorna el text</td></tr>
       <tr><td><code>POST /api/ingest-bulk</code></td><td>Captures i xats exportats (amb hora real) · previsualitzar · esborrar importats</td></tr>
       <tr><td><code>GET /api/zone-probs</code></td><td>Probabilitat i estat de totes les zones</td></tr>
       <tr><td><code>GET /api/probability</code></td><td>Probabilitat d'una zona (ara o a una hora)</td></tr>

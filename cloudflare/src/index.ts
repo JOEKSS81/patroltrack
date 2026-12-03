@@ -3,6 +3,7 @@
 import { extractPatrolInfo, classifyFollowUp, manualReportInfo, ZONE_COORDS, type FollowUp } from "./extractor";
 import { buildModel, zoneProbsResponse, probabilityResponse, type DetRow, type EventRow, type Model } from "./risk";
 import { messageKey, duplicateWindowMs, SHORT_DUPLICATE_MS, senderFromTitle, senderHash, SENDER_WINDOW_MS } from "./dedupe";
+import { WHISPER_MODEL, MAX_AUDIO_BYTES, MIN_AUDIO_BYTES, AUDIO_REPEAT_MS, whisperPrompt, cleanTranscript, toBase64, bytesSha256 } from "./audio";
 import { handleBulkIngest } from "./bulk"; // PROVA TEMPORAL: importar xats i captures
 
 export interface Env {
@@ -16,6 +17,8 @@ export interface Env {
   BIRD_API_KEY?: string;
   // Remitent alfanumèric reclamat a Bird (màx. 11 caràcters). Per defecte "PatrolTrak".
   SMS_FROM?: string;
+  // Workers AI (missatges de veu → text)
+  AI?: { run(model: string, input: Record<string, unknown>): Promise<unknown> };
 }
 
 type IngestBody = { message?: unknown; group_name?: unknown; source?: unknown };
@@ -641,12 +644,23 @@ async function handleIngest(env: Env, req: Request, ctx?: ExecutionContext): Pro
     });
   }
 
+  return processIncoming(env, who.id, message, sourceRaw, groupName, stringValue(body.group_name), ctx);
+}
+
+// Un missatge ja acceptat (grup actiu) passa pel circuit comú: repetits, avís nou,
+// seguiment, mateixa persona a diversos grups i avisos per Telegram.
+// rawTitle: títol original de la notificació (per saber qui escriu). logSrc: com es
+// registra a ingest_hits ("audio" per als missatges de veu).
+async function processIncoming(
+  env: Env, ownerId: string, message: string, sourceRaw: string, groupName: string,
+  rawTitle: string, ctx?: ExecutionContext, logSrc: string = sourceRaw,
+): Promise<Response> {
   // Repetits: mateix text ja desat (12 h, o 3 dies si és llarg), de qualsevol grup (vegeu findRecentDuplicate).
   // Si arriba per un altre grup, es compta (més grups = avís més creïble).
   const original = sourceRaw !== "manual" ? await findRecentDuplicate(env, message) : null;
   if (original) {
     await recordEcho(env, original, sourceRaw, groupName);
-    await logIngestHit(env, "duplicate", sourceRaw, groupName, message, who.id);
+    await logIngestHit(env, "duplicate", logSrc, groupName, message, ownerId);
     return json({ ok: true, stored: false, duplicate: true, reason: "missatge repetit" });
   }
 
@@ -663,23 +677,23 @@ async function handleIngest(env: Env, req: Request, ctx?: ExecutionContext): Pro
         ctx.waitUntil(notifyZone(env, fu.zone_norm, `✅ ${fu.zone_norm}: diuen que ja han marxat (${madridHHMM()}).\n«${message.slice(0, 200)}»`));
       }
     }
-    await logIngestHit(env, outcome ?? "not_patrol", sourceRaw, groupName, message, who.id);
+    await logIngestHit(env, outcome ?? "not_patrol", logSrc, groupName, message, ownerId);
     if (outcome && outcome !== "followup_duplicate") return json({ ok: true, stored: false, follow_up: fu?.kind, outcome });
     return json({ ok: true, stored: false, reason: "no és una alerta de patrulla" });
   }
   // Repetit que no s'ha vist abans de desar (simultani, o la mateixa persona a un altre grup)
   if (result.id != null && sourceRaw === "whatsapp") {
-    const who_ = senderFromTitle(stringValue(body.group_name));
+    const who_ = senderFromTitle(rawTitle);
     const sender = who_ ? await senderHash(env.INGEST_TOKEN ?? "", who_) : null;
     const original = await dropIfRepeat(env, result.id, message, result.info?.zone_norm ?? "", sender);
     if (original) {
       await recordEcho(env, original, sourceRaw, groupName);
-      await logIngestHit(env, "duplicate", sourceRaw, groupName, message, who.id);
+      await logIngestHit(env, "duplicate", logSrc, groupName, message, ownerId);
       return json({ ok: true, stored: false, duplicate: true, reason: "avís repetit (mateixa persona o simultani)" });
     }
   }
   riskCache = null;
-  await logIngestHit(env, "stored", sourceRaw, groupName, message, who.id);
+  await logIngestHit(env, "stored", logSrc, groupName, message, ownerId);
   // Avís per Telegram a qui segueix aquesta zona
   const zoneStored = result.info?.zone_norm ?? "";
   if (ctx && zoneStored && zoneStored !== "Desconeguda") {
@@ -691,8 +705,7 @@ async function handleIngest(env: Env, req: Request, ctx?: ExecutionContext): Pro
     patrol_type: result.info?.patrol_type,
     zone_norm: result.info?.zone_norm,
     confidence: result.info?.confidence,
-  });
-}
+  });}
 
 async function handleTelegramWebhook(env: Env, req: Request): Promise<Response> {
   if (!env.TELEGRAM_WEBHOOK_SECRET) {
@@ -821,6 +834,93 @@ async function handleTelegramWebhook(env: Env, req: Request): Promise<Response> 
   riskCache = null;
   await logTelegramHit(env, "stored", { chat_id: chatId, chat_title: chatTitle, text });
   return json({ ok: true, stored: true, id: result.id, patrol_type: result.info.patrol_type, zone_norm: result.info.zone_norm, chat_id: chatId ?? null });
+}
+
+// ── Missatges de veu (POST /api/ingest-audio?group_name=…) ───────────────────
+// MacroDroid envia el fitxer de la nota de veu (cos = l'àudio tal qual) quan arriba
+// la notificació «🎤 Mensaje de voz» d'un grup. Només es transcriu si el grup està
+// actiu; el text passa pel mateix circuit que un missatge escrit, amb «🎤» al davant.
+// ?preview=1 (botó de prova de l'app): només retorna el text i què hi entén, no desa res.
+const WHISPER_PROMPT = whisperPrompt(ZONE_COORDS);
+async function transcribeAudio(env: Env, buf: ArrayBuffer): Promise<string> {
+  if (!env.AI) throw new Error("Workers AI no configurat");
+  const out = await env.AI.run(WHISPER_MODEL, { audio: toBase64(buf), initial_prompt: WHISPER_PROMPT, vad_filter: true });
+  return cleanTranscript(isRecord(out) ? out.text : "", WHISPER_PROMPT);
+}
+
+async function handleIngestAudio(env: Env, req: Request, url: URL, ctx?: ExecutionContext): Promise<Response> {
+  const who = await identify(req, env, url);
+  if (!who) {
+    await logIngestHit(env, "auth_fail", "audio", "", "");
+    return json({ ok: false, reason: "token invàlid" }, 401);
+  }
+  const preview = url.searchParams.get("preview") === "1";
+  const rawTitle = url.searchParams.get("group_name") ?? "";
+  const groupName = normalizeGroupName("whatsapp", rawTitle);
+  const buf = await req.arrayBuffer();
+  if (buf.byteLength > MAX_AUDIO_BYTES) return json({ ok: false, reason: "àudio massa llarg" }, 413);
+  if (buf.byteLength < MIN_AUDIO_BYTES) {
+    if (!preview) await logIngestHit(env, "audio_empty", "audio", groupName, "", who.id);
+    return json({ ok: false, reason: "àudio buit o massa curt" }, 400);
+  }
+
+  if (preview) {
+    try {
+      const text = await transcribeAudio(env, buf);
+      const info = text ? extractPatrolInfo(text, "whatsapp") : null;
+      const fu = text && !info ? classifyFollowUp(text) : null;
+      return json({ ok: true, text, alert: info ? { zone: info.zone_norm, type: info.patrol_type } : null, follow_up: fu?.kind ?? null });
+    } catch (error) {
+      console.error("audio preview failed", error);
+      return json({ ok: false, reason: "no s'ha pogut passar a text" }, 502);
+    }
+  }
+
+  // Grup: el mateix permís que els missatges escrits. Si no està actiu, ni es transcriu.
+  const gate = await groupGate(env, who.id, "whatsapp", groupName);
+  if (gate !== "active") {
+    const outcome = gate === "skip" ? "audio_no_group" : `group_${gate}`;
+    await logIngestHit(env, outcome, "audio", groupName, "", who.id);
+    return json({ ok: true, stored: false, group_status: gate, reason: gate === "skip" ? "falta el nom del grup" : "grup no actiu" });
+  }
+
+  // El mateix fitxer en 12 h (reenviat a un altre grup o notificació repetida): no es
+  // torna a transcriure; es reaprofita el text i el circuit comú decideix si és un eco.
+  const hash = await bytesSha256(buf);
+  const since = new Date(Date.now() - AUDIO_REPEAT_MS).toISOString();
+  const cached = await env.DB.prepare("SELECT transcript FROM audio_seen WHERE hash = ? AND at > ?")
+    .bind(hash, since).first<{ transcript: string }>().catch(() => null);
+  let text = cached?.transcript ?? null;
+  if (text === null) {
+    try {
+      text = await transcribeAudio(env, buf);
+    } catch (error) {
+      console.error("transcribeAudio failed", error);
+      await logIngestHit(env, "audio_error", "audio", groupName, "", who.id);
+      return json({ ok: false, reason: "no s'ha pogut passar a text" }, 502);
+    }
+    await env.DB.prepare("INSERT OR REPLACE INTO audio_seen (hash, at, transcript) VALUES (?, ?, ?)")
+      .bind(hash, new Date().toISOString(), text).run().catch(() => null);
+  }
+  if (!text) {
+    await logIngestHit(env, "audio_empty", "audio", groupName, "", who.id);
+    return json({ ok: true, stored: false, reason: "no s'entén res a l'àudio" });
+  }
+  return processIncoming(env, who.id, `🎤 ${text}`, "whatsapp", groupName, rawTitle, ctx, "audio");
+}
+
+// GET /api/audio-recent — darrers missatges de veu rebuts (per comprovar que la macro
+// funciona). El text només el veu l'administrador.
+async function handleAudioRecent(env: Env, req: Request, url: URL): Promise<Response> {
+  const who = await identify(req, env, url);
+  if (!who) return json({ ok: false, reason: "token invàlid" }, 401);
+  const rs = await env.DB.prepare(
+    "SELECT received_at, outcome, group_name, text_preview FROM ingest_hits WHERE source = 'audio' ORDER BY id DESC LIMIT 8",
+  ).all<{ received_at: string; outcome: string; group_name: string; text_preview: string }>();
+  const items = (rs.results ?? []).map((r) => ({
+    at: r.received_at, outcome: r.outcome, group: r.group_name, text: who.admin ? r.text_preview : "",
+  }));
+  return json({ ok: true, ai: Boolean(env.AI), items });
 }
 
 async function handleHealth(env: Env): Promise<Response> {
@@ -1566,6 +1666,8 @@ export default {
       if (req.method === "GET" && url.pathname === "/api/zone-probs") return await handleZoneProbs(env);
       if (req.method === "GET" && url.pathname === "/api/ingest-check") return await handleIngestCheck(env, req, url);
       if (req.method === "POST" && url.pathname === "/api/ingest") return await handleIngest(env, req, ctx);
+      if (req.method === "POST" && url.pathname === "/api/ingest-audio") return await handleIngestAudio(env, req, url, ctx);
+      if (req.method === "GET" && url.pathname === "/api/audio-recent") return await handleAudioRecent(env, req, url);
       if (req.method === "POST" && url.pathname === "/api/ingest-bulk") return await handleBulkIngest(env, req, ctx, { identify, notifyZone, invalidate: () => { riskCache = null; }, json }); // PROVA TEMPORAL (bulk.ts)
       if (req.method === "GET" && url.pathname === "/api/zone-subs") return await handleZoneSubsGet(env, req, url);
       if (req.method === "POST" && url.pathname === "/api/zone-subs") return await handleZoneSubsSave(env, req, url);

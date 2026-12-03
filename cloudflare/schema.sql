@@ -272,3 +272,12 @@ CREATE TABLE IF NOT EXISTS detection_senders (
     created_at   TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_detection_senders_hash ON detection_senders (sender_hash, created_at);
+
+-- Missatges de veu ja passats a text (per empremta del fitxer): si el mateix àudio torna
+-- a arribar (reenviat a un altre grup, notificació repetida) no es torna a transcriure.
+-- L'àudio no es desa mai; només el text.
+CREATE TABLE IF NOT EXISTS audio_seen (
+    hash        TEXT PRIMARY KEY,
+    at          TEXT NOT NULL,
+    transcript  TEXT NOT NULL
+);
