@@ -45,6 +45,8 @@ const PRESENCE_KEYWORDS = [
   "ull", "ojo", "ojito", "vigileu", "vigilad", "atents", "atentos",
   "alcoholemia", "alcoholemies", "alcoholimetre", "alcoholimetro", "drogotest", "atestat", "atestado", "cotxe", "coche", "furgo", "furgoneta",
   "camuflat", "camuflats", "camuflado", "camuflados", "paisano", "de paisa",
+  // Radar mòbil: trípode a la vora de la carretera, cinemòmetre, helicòpter Pegaso
+  "tripode", "tripodes", "cinemometre", "cinemometro", "velolaser", "pegaso", "pegasus",
 ];
 
 const NEGATIVE_KEYWORDS = [
@@ -65,7 +67,7 @@ const NEGATIVE_KEYWORDS = [
 ];
 
 const STRONG_KEYWORDS = [
-  "control", "radar", "patrull", "alcoholemi", "drogotest", "atestat", "atestado", "camuflat", "camuflad",
+  "control", "radar", "patrull", "cinemometr", "velolaser", "pegaso", "pegasus", "tripode", "alcoholemi", "drogotest", "atestat", "atestado", "camuflat", "camuflad",
 ];
 const STRONG_NORM = STRONG_KEYWORDS.map(normalizeText);
 // "Policia a Sort", "poli a la rotonda": policia sense dir quin cos (tipus desconegut)
@@ -82,6 +84,15 @@ const DIRTY_NOT = ["neu", "nieve", "fang", "barro", "gel", "hielo", "terra", "ti
   "gravilla", "grava", "fulles", "hojas", "roba", "ropa", "cotxe brut", "coche sucio"];
 function dirtyWord(text: string): boolean {
   return text.replace(/[^a-z0-9ñç]+/g, " ").split(" ").some((w) => DIRTY_WORDS.has(w));
+}
+
+// Policia d'amagat: "León secreta" (un SEAT León camuflat), "secretes a la rotonda",
+// "mossos de paisà", "cotxe sense retolar". Ja és un avís encara que no digui on.
+// No compta "festa secreta", "recepta secreta", "arma secreta"...
+const SECRET_RE = /(^|[^a-z])(secreta|secretes|secretas|de paisa|de paisano|de paisans|sense retolar|sin rotular|sense logos|sin logos|camuflat|camuflats|camuflada|camuflades|camuflado|camuflados)($|[^a-z])/;
+const SECRET_NOT_RE = /(festa|fiesta|recepta|receta|arma|missio|mision|formula|informacio|informacion|contrasenya|contrasena|clau|clave|entrada|porta|puerta|reunio|reunion|cita|cosa|vida|sala)\s+secret/;
+function secretWord(text: string): boolean {
+  return SECRET_RE.test(text) && !SECRET_NOT_RE.test(text);
 }
 
 // Preguntes ("hi ha mossos a ...?", "algú sap si...") no són avisos.
@@ -381,7 +392,9 @@ const TYPOS: Record<string, string> = {
   alcolemia: "alcoholemia", alcholemia: "alcoholemia", alcoolemia: "alcoholemia", alcolemias: "alcoholemia",
   alcohlemia: "alcoholemia", alcoholmia: "alcoholemia", alcoholem: "alcoholemia", alcolimetro: "alcoholimetro",
   drogtest: "drogotest", drogatest: "drogotest", drogotes: "drogotest",
-  radr: "radar", rader: "radar",
+  radr: "radar", rader: "radar", rdar: "radar", raddar: "radar", radra: "radar", rdr: "radar",
+  radarr: "radar", cinemometr: "cinemometre", trpode: "tripode", tripote: "tripode",
+  secrta: "secreta", secrete: "secreta", sicreta: "secreta", secrettes: "secretes", secretaa: "secreta",
 };
 const FUZZY_WORDS = [
   "mossos", "esquadra", "guardia", "policia", "control", "controls", "controles",
@@ -511,14 +524,15 @@ export function extractPatrolInfo(message: string, source: string = "unknown"): 
   const police = !hasPatrolWord && POLICE_WORDS.some((w) => hasKeyword(textLower, w));
   const dirty = !hasPatrolWord && dirtyWord(textLower) && !DIRTY_NOT.some((w) => hasKeyword(textLower, w))
     && (hasZone || DIRTY_PLACES.some((w) => hasKeyword(textLower, w)));
-  if (!hasPresence && !hasPatrolWord && !police && !dirty) return null;
+  const secret = secretWord(textLower);
+  if (!hasPresence && !hasPatrolWord && !police && !dirty && !secret) return null;
 
   // Sense cos policial, cal una paraula forta ("control", "radar"...): "està" o "hi ha"
   // sols no fan d'un missatge qualsevol un avís.
-  if (!hasPatrolWord && !police && !dirty && !STRONG_NORM.some(kw => textLower.includes(kw))) return null;
+  if (!hasPatrolWord && !police && !dirty && !secret && !STRONG_NORM.some(kw => textLower.includes(kw))) return null;
 
   // Cos policial + lloc conegut ja és un avís ("Mossos a Organyà").
-  if ((hasPatrolWord || police) && !hasPresence && !hasZone) {
+  if ((hasPatrolWord || police) && !hasPresence && !hasZone && !secret) {
     const roadHints = ["km", "pk", "rotonda", "carretera", "carrer", "calle", "avinguda"];
     if (!roadHints.some(h => textLower.includes(h))) return null;
   }

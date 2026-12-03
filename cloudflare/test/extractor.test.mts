@@ -162,3 +162,24 @@ test("Rodés i Embonui", () => {
   // "rodes" d'un cotxe no és el poble
   assert.notEqual(extractPatrolInfo("Mossos a Sort mirant les rodes dels cotxes", "whatsapp")?.zone_norm, "Rodés");
 });
+
+test("secreta, de paisà i camuflats", () => {
+  for (const msg of ["León secreta", "Secreta a Sort", "Mossos secreta", "secretes a la rotonda", "Mossos de paisà a Rialp",
+    "Cotxe sense retolar a Gerri", "Golf camuflat sortida de Sort", "secrta a Llavorsí"]) {
+    assert.ok(extractPatrolInfo(msg, "whatsapp"), `hauria d'entrar: ${msg}`);
+  }
+  assert.equal(extractPatrolInfo("Secreta a Sort", "whatsapp")?.zone_norm, "Sort");
+  for (const msg of ["Festa secreta dissabte a Sort", "La recepta secreta de l'àvia de Rialp", "Té un secret, ja ho sabràs",
+    "Amic invisible: la cosa secreta del sopar de Sort"]) {
+    assert.equal(extractPatrolInfo(msg, "whatsapp"), null, msg);
+  }
+});
+
+test("radar i les seves faltes", () => {
+  for (const [msg, zona] of [["Radar a la recta de Gerri", "Gerri de la Sal"], ["Radr a la C-13", "C-13"], ["rdar entrada de Sort", "Sort"],
+    ["Trípode a la recta d'Adrall", "Adrall"], ["Cinemòmetre a Sort", "Sort"], ["Pegaso a la C-13", "C-13"]] as [string, string][]) {
+    assert.equal(extractPatrolInfo(msg, "whatsapp")?.zone_norm, zona, msg);
+  }
+  // "radar" tot sol (sense dir on) també és un avís
+  assert.ok(extractPatrolInfo("Radar mòbil a la sortida", "whatsapp"));
+});
