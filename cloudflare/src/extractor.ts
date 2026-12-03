@@ -3,13 +3,14 @@
 
 const PATROL_KEYWORDS: Record<string, string[]> = {
   mossos: [
-    "mossos", "mosso", "mosus", "gossos d'esquadra",
+    "mossos", "mosso", "mosus", "gossos d'esquadra", "mossos d'esquadra",
     "policia catalana", "policía catalana",
     "esquadra", "escuadra", "mozos", "brimo", "pasma",
     "pitufos", "pitufo", "pitufs",
   ],
   guardia: [
     "guardia civil", "guardias civiles", "guardia", "gc",
+    "guardies civils", "guardias civils", "la civil", "picoletos", "picolets",
     "benemérita", "benemerita",
     "tricornio", "tricorni", "picoleto", "picolos",
     "policia nacional", "policía nacional", "nacionales",
@@ -18,7 +19,7 @@ const PATROL_KEYWORDS: Record<string, string[]> = {
   ],
   local: [
     "policia local", "policía local",
-    "policia municipal", "els municipals", "los municipales", "municipales", "munis",
+    "policia municipal", "poli local", "polis locals", "policies locals", "els municipals", "los municipales", "municipales", "munis",
     "guardia urbana", "urbana", "urbanos", "guindilla",
   ],
 };
@@ -42,8 +43,10 @@ const PRESENCE_KEYWORDS = [
   "sortint", "saliendo", "entrant", "entrando", "baixant", "bajando", "pujant", "subiendo",
   "altura", "alcada", "direccio", "direccion", "sentit", "sentido", "prop de", "cerca de",
   "ull", "ojo", "ojito", "vigileu", "vigilad", "atents", "atentos",
-  "alcoholemia", "alcoholemies", "drogotest", "atestat", "atestado", "cotxe", "coche", "furgo", "furgoneta",
+  "alcoholemia", "alcoholemies", "alcoholimetre", "alcoholimetro", "drogotest", "atestat", "atestado", "cotxe", "coche", "furgo", "furgoneta",
   "camuflat", "camuflats", "camuflado", "camuflados", "paisano", "de paisa",
+  // Radar mòbil: trípode a la vora de la carretera, cinemòmetre, helicòpter Pegaso
+  "tripode", "tripodes", "cinemometre", "cinemometro", "velolaser", "pegaso", "pegasus",
 ];
 
 const NEGATIVE_KEYWORDS = [
@@ -64,11 +67,11 @@ const NEGATIVE_KEYWORDS = [
 ];
 
 const STRONG_KEYWORDS = [
-  "control", "radar", "patrull", "alcoholemi", "drogotest", "atestat", "atestado", "camuflat", "camuflad",
+  "control", "radar", "patrull", "cinemometr", "velolaser", "pegaso", "pegasus", "tripode", "alcoholemi", "drogotest", "atestat", "atestado", "camuflat", "camuflad",
 ];
 const STRONG_NORM = STRONG_KEYWORDS.map(normalizeText);
 // "Policia a Sort", "poli a la rotonda": policia sense dir quin cos (tipus desconegut)
-const POLICE_WORDS = ["policia", "policies", "policias", "poli", "polis", "poliz"];
+const POLICE_WORDS = ["policia", "policies", "policias", "poli", "polis", "poliz", "pulis", "maderos"];
 
 // Argot dels grups: "rotonda bruta" = hi ha control; "neta" = ja han marxat (vegeu
 // classifyFollowUp). "Brut/bruta" només compta si diu on (zona coneguda o un lloc de
@@ -81,6 +84,15 @@ const DIRTY_NOT = ["neu", "nieve", "fang", "barro", "gel", "hielo", "terra", "ti
   "gravilla", "grava", "fulles", "hojas", "roba", "ropa", "cotxe brut", "coche sucio"];
 function dirtyWord(text: string): boolean {
   return text.replace(/[^a-z0-9ñç]+/g, " ").split(" ").some((w) => DIRTY_WORDS.has(w));
+}
+
+// Policia d'amagat: "León secreta" (un SEAT León camuflat), "secretes a la rotonda",
+// "mossos de paisà", "cotxe sense retolar". Ja és un avís encara que no digui on.
+// No compta "festa secreta", "recepta secreta", "arma secreta"...
+const SECRET_RE = /(^|[^a-z])(secreta|secretes|secretas|de paisa|de paisano|de paisans|sense retolar|sin rotular|sense logos|sin logos|camuflat|camuflats|camuflada|camuflades|camuflado|camuflados)($|[^a-z])/;
+const SECRET_NOT_RE = /(festa|fiesta|recepta|receta|arma|missio|mision|formula|informacio|informacion|contrasenya|contrasena|clau|clave|entrada|porta|puerta|reunio|reunion|cita|cosa|vida|sala)\s+secret/;
+function secretWord(text: string): boolean {
+  return SECRET_RE.test(text) && !SECRET_NOT_RE.test(text);
 }
 
 // Preguntes ("hi ha mossos a ...?", "algú sap si...") no són avisos.
@@ -144,6 +156,9 @@ const ZONE_PATTERNS: [RegExp, string][] = [
   [/\brialp\b/i, "Rialp"],
   [/\bcondes\b/i, "Rialp"],   // l'Hotel Condes del Pallars, a l'entrada de Rialp
   [/\bbaro\b/i, "Baró"],
+  [/\bembonu[iy]\b/i, "Embonui"],   // àrea de descans de la N-260, al sud de Sort
+  // "cruce Rodes": la cruïlla de Rodés a la C-13. Sol, "rodes" també són les d'un cotxe.
+  [/\b(?:cruce|creuament|cruilla|cruïlla|trencall|desviament|desvio|entrada|cap\s*a|a)\s+(?:de\s+)?rod[eé]s\b/i, "Rodés"],
   [/\bgerri\b/i, "Gerri de la Sal"],
   [/\bllavorsí\b|\bllavors[ií]\b/i, "Llavorsí"],
   [/\btírvia\b|\btirvoa\b/i, "Tírvia"],
@@ -275,6 +290,8 @@ export const ZONE_COORDS: Record<string, [number, number]> = {
   "Isona":                   [42.1183, 1.0447],
   "Esterri d'Àneu":          [42.625, 1.140],
   "Rialp":                   [42.4422, 1.1343],
+  "Rodés":                   [42.4550, 1.1489],
+  "Embonui":                 [42.3925, 1.1402],
   "Alcarràs":                [41.5629, 0.5247],
   "Alguaire":                [41.7363, 0.5855],
   "Almacelles":              [41.7309, 0.4396],
@@ -341,6 +358,76 @@ const ZONE_PATTERNS_NORM: [RegExp, string][] = ZONE_PATTERNS.map(
 function detectPk(textLower: string): string | null {
   const m = textLower.match(PK_PATTERN);
   return m ? m[0].trim() : null;
+}
+
+// ── Faltes d'ortografia ──────────────────────────────────────────────────────
+// Als grups s'escriu ràpid: "Mosos a Sort", "contol", "guardia sivil", "polisia".
+// Abans de buscar les paraules clau es corregeixen:
+//  1) faltes conegudes (TYPOS), també les curtes o de so ("moso", "kontrol", "sivil");
+//  2) qualsevol paraula a UNA lletra d'una paraula clau llarga (una de més, de menys,
+//     canviada o dues girades): "mosos", "mossso", "cntrol", "patrula", "guadia"...
+//     Menys les paraules reals que s'hi assemblen (NOT_TYPOS): "gossos", "ossos", "rossos"...
+const TYPOS: Record<string, string> = {
+  // mossos
+  moso: "mossos", mosu: "mossos", mosoz: "mossos", mossoz: "mossos", mozzos: "mossos", mosus: "mossos",
+  mossus: "mossos", mosossos: "mossos", mosos: "mossos", mossoss: "mossos", mosssos: "mossos",
+  msosos: "mossos", mososs: "mossos", mossosd: "mossos", mosoos: "mossos",
+  esquadr: "esquadra", esqudra: "esquadra", esquara: "esquadra", escadra: "esquadra",
+  // guàrdia civil
+  sivil: "civil", cibil: "civil", civl: "civil", cvil: "civil", sibil: "civil",
+  guardiacivil: "guardia civil", guardiacivl: "guardia civil", guardiasivil: "guardia civil",
+  guadia: "guardia", gurdia: "guardia", guardya: "guardia",
+  venemerita: "benemerita", pikoleto: "picoleto", pikoletos: "picoletos",
+  tricornios: "tricornio", tricornis: "tricorni",
+  // policia
+  polisia: "policia", pulicia: "policia", polica: "policia", plicia: "policia", policai: "policia",
+  polizia: "policia", polcia: "policia", policis: "policies", polisies: "policies", pulis: "polis",
+  urvana: "urbana", urbna: "urbana", munisipals: "municipals", municipls: "municipals", minicipals: "municipals",
+  // control, patrulla, alcoholèmia
+  contol: "control", cotrol: "control", conrol: "control", contro: "control", contrl: "control", cntrol: "control",
+  kontrol: "control", comtrol: "control", controll: "control", controlll: "control",
+  contols: "controls", kontrols: "controls", kontroles: "controles", contoles: "controles", controle: "control",
+  patruya: "patrulla", patrula: "patrulla", patruia: "patrulla", patrullla: "patrulla", patrylla: "patrulla",
+  patruyas: "patrullas", patrules: "patrulles",
+  alcolemia: "alcoholemia", alcholemia: "alcoholemia", alcoolemia: "alcoholemia", alcolemias: "alcoholemia",
+  alcohlemia: "alcoholemia", alcoholmia: "alcoholemia", alcoholem: "alcoholemia", alcolimetro: "alcoholimetro",
+  drogtest: "drogotest", drogatest: "drogotest", drogotes: "drogotest",
+  radr: "radar", rader: "radar", rdar: "radar", raddar: "radar", radra: "radar", rdr: "radar",
+  radarr: "radar", cinemometr: "cinemometre", trpode: "tripode", tripote: "tripode",
+  secrta: "secreta", secrete: "secreta", sicreta: "secreta", secrettes: "secretes", secretaa: "secreta",
+};
+const FUZZY_WORDS = [
+  "mossos", "esquadra", "guardia", "policia", "control", "controls", "controles",
+  "patrulla", "patrulles", "patrullas", "alcoholemia", "drogotest", "picoleto", "benemerita",
+];
+// Paraules de debò a una lletra d'alguna paraula clau: no són faltes.
+const NOT_TYPOS = new Set([
+  "gossos", "ossos", "rossos", "fossos", "cossos", "bossos", "tossos", "mosses", "moscos", "mostos", "mossas",
+  "guarda", "guardo", "guardi", "guardes", "guardar",
+  "policial", "policies", "polities",
+  "contra", "controla", "controlo",
+]);
+// Distància d'edició (Damerau) ≤ 1: una lletra de més, de menys, canviada o dues girades
+function oneEditAway(a: string, b: string): boolean {
+  if (a === b) return true;
+  const la = a.length, lb = b.length;
+  if (Math.abs(la - lb) > 1) return false;
+  let i = 0;
+  while (i < la && i < lb && a[i] === b[i]) i++;
+  if (la === lb) {
+    if (a.slice(i + 1) === b.slice(i + 1)) return true; // canviada
+    return a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2); // girades
+  }
+  return la > lb ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1); // de més / de menys
+}
+export function fixTypos(text: string): string {
+  return text.replace(/[a-z]+/g, (w) => {
+    const known = TYPOS[w];
+    if (known) return known;
+    if (w.length < 5 || NOT_TYPOS.has(w) || FUZZY_WORDS.includes(w)) return w;
+    for (const target of FUZZY_WORDS) if (oneEditAway(w, target)) return target;
+    return w;
+  });
 }
 
 // Les llistes s'escriuen amb accents per llegibilitat; el text arriba sense accents.
@@ -419,7 +506,7 @@ export interface PatrolInfo {
 export function extractPatrolInfo(message: string, source: string = "unknown"): PatrolInfo | null {
   if (!message || message.trim().length < 5) return null;
 
-  const textLower = normalizeText(message);
+  const textLower = fixTypos(normalizeText(message));
 
   for (const neg of NEGATIVE_NORM) {
     if (textLower.includes(neg)) return null;
@@ -437,14 +524,15 @@ export function extractPatrolInfo(message: string, source: string = "unknown"): 
   const police = !hasPatrolWord && POLICE_WORDS.some((w) => hasKeyword(textLower, w));
   const dirty = !hasPatrolWord && dirtyWord(textLower) && !DIRTY_NOT.some((w) => hasKeyword(textLower, w))
     && (hasZone || DIRTY_PLACES.some((w) => hasKeyword(textLower, w)));
-  if (!hasPresence && !hasPatrolWord && !police && !dirty) return null;
+  const secret = secretWord(textLower);
+  if (!hasPresence && !hasPatrolWord && !police && !dirty && !secret) return null;
 
   // Sense cos policial, cal una paraula forta ("control", "radar"...): "està" o "hi ha"
   // sols no fan d'un missatge qualsevol un avís.
-  if (!hasPatrolWord && !police && !dirty && !STRONG_NORM.some(kw => textLower.includes(kw))) return null;
+  if (!hasPatrolWord && !police && !dirty && !secret && !STRONG_NORM.some(kw => textLower.includes(kw))) return null;
 
   // Cos policial + lloc conegut ja és un avís ("Mossos a Organyà").
-  if ((hasPatrolWord || police) && !hasPresence && !hasZone) {
+  if ((hasPatrolWord || police) && !hasPresence && !hasZone && !secret) {
     const roadHints = ["km", "pk", "rotonda", "carretera", "carrer", "calle", "avinguda"];
     if (!roadHints.some(h => textLower.includes(h))) return null;
   }
@@ -545,7 +633,7 @@ export function classifyFollowUp(message: string): FollowUp | null {
 export function manualReportInfo(message: string): PatrolInfo | null {
   const auto = extractPatrolInfo(message, "manual");
   if (auto) return auto;
-  const text = normalizeText(message);
+  const text = fixTypos(normalizeText(message));
   const { zoneLiteral, zoneNorm, lat, lng } = detectZone(text);
   if (zoneNorm === "Desconeguda") return null;
   return {
