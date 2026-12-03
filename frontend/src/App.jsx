@@ -24,6 +24,8 @@ import { fmtDate } from "./lib/levels";
 import ImportChat from "./components/ImportChat"; // PROVA TEMPORAL
 import ScreenshotReport from "./components/ScreenshotReport"; // PROVA TEMPORAL
 import PkPicker from "./components/PkPicker";
+import PlaceEditor from "./components/PlaceEditor";
+import { placeText, withPlaces } from "./lib/place";
 import RadarTab from "./tabs/RadarTab";
 import StatsTab from "./tabs/StatsTab";
 import FuelTab from "./tabs/FuelTab";
@@ -275,19 +277,13 @@ export default function App(){
     finally{setReporting(false);}
   };
 
-  // Poble d'un avís que no en deia cap (des d'Inici → Últimes deteccions)
-  const [detZoneMsg,setDetZoneMsg]=useState(null);
   const [hiddenAlert,setHiddenAlert]=useState(null); // franja «Patrulla propera» tancada (per a aquell avís)
-  const setDetZone=async(d,zone)=>{
-    if(!zone)return;
+  // Poble, carretera i PK d'un avís desats (des d'Últimes deteccions o del detall)
+  const [editPlaceId,setEditPlaceId]=useState(null); // id de l'avís amb l'editor obert al detall
+  const onPlaceSaved=(d,j)=>{
     radar.markSeen(d.id); // l'has situat tu: ja saps que hi és, no cal que lladri
-    try{
-      const r=await fetch(`${API}/api/detections/zone`,{method:"POST",headers:{"content-type":"application/json","x-ingest-token":apiToken},body:JSON.stringify({id:d.id,zone})});
-      const j=await r.json().catch(()=>({}));
-      if(!r.ok||!j.ok)throw new Error(j.reason||`error ${r.status}`);
-      setDetZoneMsg({id:d.id,ok:true,text:`✓ Desat a ${zone}`});
-      if(fetchRef.current)fetchRef.current();
-    }catch(e){setDetZoneMsg({id:d.id,ok:false,text:`⚠ ${e.message}`});}
+    setSelectedDet(sd=>sd&&sd.id===d.id?{...sd,zone_norm:j.zone||sd.zone_norm,road:j.road,km:j.km,place:j.place}:sd);
+    if(fetchRef.current)fetchRef.current();
   };
 
   // Restaura el caché local immediatament: l'app mostra dades encara que el
@@ -324,8 +320,9 @@ export default function App(){
         if(Array.isArray(d)){
           if(d.length>prevCount.current&&prevCount.current>0){setNewAlert(d[0]);setTimeout(()=>{if(aliveRef.current)setNewAlert(null);},4000);}
           prevCount.current=d.length;
-          setDetections(d);
-          try{localStorage.setItem("pt_detections",JSON.stringify(d));}catch{}
+          const dd=withPlaces(d);
+          setDetections(dd);
+          try{localStorage.setItem("pt_detections",JSON.stringify(dd));}catch{}
           ok=true;
         }
       }catch{/* deixa l'estat anterior intacte */}
@@ -431,8 +428,9 @@ export default function App(){
       .then(r=>r.ok?r.json():null)
       .then(d=>{
         if(alive && Array.isArray(d)){
-          setDetections(d);
-          try{localStorage.setItem("pt_detections",JSON.stringify(d));}catch{}
+          const dd=withPlaces(d);
+          setDetections(dd);
+          try{localStorage.setItem("pt_detections",JSON.stringify(dd));}catch{}
           prevCount.current=d.length;
         }
       }).catch(()=>{});
@@ -705,18 +703,14 @@ export default function App(){
                       </div>
                       <span style={{fontSize:13,color:C.accent,flexShrink:0}}>{time}</span>
                     </div>
+                    {placeText(d)&&<div style={{fontSize:12.5,color:C.warning,fontWeight:700,marginBottom:2}}>🛣 {placeText(d)}</div>}
                     {d.raw_message&&<div style={{fontSize:13,color:C.textDim,fontStyle:"italic",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>"{d.raw_message.substring(0,55)}"</div>}
                     {(d.zone_norm||d.zone)==="Desconeguda"&&apiToken&&(
-                      <label onClick={e=>e.stopPropagation()} style={{display:"flex",alignItems:"center",gap:6,marginTop:6,fontSize:12,color:C.warning}}>
-                        <span style={{flexShrink:0}}>📍 On és?</span>
-                        <select defaultValue="" onChange={e=>setDetZone(d,e.target.value)}
-                          style={{flex:1,minWidth:0,background:C.bg,color:C.text,border:`1px solid ${C.warning}`,borderRadius:6,padding:"4px 6px",fontSize:12,fontFamily:"inherit"}}>
-                          <option value="" disabled>Tria el poble…</option>
-                          {TOWN_IDS.map(t=><option key={t} value={t}>{t}</option>)}
-                        </select>
-                      </label>
+                      <div onClick={e=>e.stopPropagation()} style={{marginTop:6,paddingTop:6,borderTop:`1px dashed ${C.warning}66`}}>
+                        <div style={{fontSize:12,color:C.warning,fontWeight:700,marginBottom:4}}>📍 On és? Poble, carretera i PK</div>
+                        <PlaceEditor key={d.id} d={d} towns={TOWN_IDS} apiToken={apiToken} admin={!!me?.admin} onSaved={j=>onPlaceSaved(d,j)}/>
+                      </div>
                     )}
-                    {detZoneMsg&&detZoneMsg.id===d.id&&<div style={{fontSize:11.5,color:detZoneMsg.ok?C.success:C.danger,marginTop:4}}>{detZoneMsg.text}</div>}
                   </div>
                 );
               })}
@@ -909,7 +903,7 @@ export default function App(){
                       }}
                     >
                       <span style={{fontSize:10,fontWeight:700,color:ptype.color,background:`${ptype.color}22`,padding:"1px 5px",borderRadius:3,flexShrink:0,minWidth:32,textAlign:"center"}}>{ptype.short}</span>
-                      <span style={{fontSize:11,color:C.text,flexShrink:0,fontWeight:600,whiteSpace:"nowrap"}}>{d.zone_norm||d.zone}</span>
+                      <span style={{fontSize:11,color:C.text,flexShrink:0,fontWeight:600,whiteSpace:"nowrap"}}>{d.zone_norm||d.zone}{placeText(d)&&<span style={{color:C.warning}}> · {placeText(d)}</span>}</span>
                       <span style={{fontSize:10,color:C.textDim,flex:1,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",fontStyle:"italic"}}>{d.raw_message||"—"}</span>
                       <span style={{fontSize:10,color:C.accent,flexShrink:0,fontWeight:600}}>{time}</span>
                     </div>
@@ -1302,6 +1296,11 @@ export default function App(){
                   <span style={{color:C.warning,fontWeight:600}}>{d.pk}</span>
                 </>}
 
+                {placeText(d)&&<>
+                  <span style={{color:C.textDim}}>Lloc:</span>
+                  <span style={{color:C.warning,fontWeight:700}}>🛣 {placeText(d)}</span>
+                </>}
+
                 <span style={{color:C.textDim}}>Data:</span>
                 <span style={{color:C.text}}>{dateStr}</span>
 
@@ -1329,6 +1328,17 @@ export default function App(){
                   <span style={{color:C.textMuted,fontSize:12,fontFamily:"monospace"}}>#{d.id}</span>
                 </>}
               </div>
+
+              {apiToken&&d.id&&(editPlaceId===d.id?(
+                <div style={{marginTop:14,padding:10,borderRadius:8,border:`1px solid ${C.border}`,background:C.bg}}>
+                  <div style={{fontSize:13,fontWeight:800,color:C.text,marginBottom:6}}>🛣 On és exactament?</div>
+                  <PlaceEditor key={d.id} d={d} towns={TOWN_IDS} apiToken={apiToken} admin={!!me?.admin} onSaved={j=>onPlaceSaved(d,j)}/>
+                </div>
+              ):(
+                <button onClick={()=>setEditPlaceId(d.id)} style={{width:"100%",marginTop:14,padding:10,background:"transparent",color:C.accent,border:`1px solid ${C.accent}`,borderRadius:8,fontSize:13,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>
+                  🛣 {placeText(d)?"Canviar":"Posar"} carretera, PK o lloc
+                </button>
+              ))}
 
               {me?.admin&&d.id&&(
                 <button onClick={async()=>{

@@ -7,9 +7,10 @@ import { durableGet, durableSet } from "../lib/durable";
 
 // Preus de carburants a la província de Lleida (dades obertes del Ministeri).
 // Font principal: el Worker (/api/fuel, amb memòria cau de 30 min).
-// Si el Worker falla, es llegeix directament del Ministeri (té CORS obert).
-const MINISTRY_URL =
-  "https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/FiltroProvincia/25";
+// Si el Worker falla, es llegeix directament del Ministeri (domini nou energia.serviciosmin
+// i, si no, l'antic sedeaplicaciones.minetur).
+const MINISTRY_PATH = "/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/FiltroProvincia/25";
+const MINISTRY_URLS = [`https://energia.serviciosmin.gob.es${MINISTRY_PATH}`, `https://sedeaplicaciones.minetur.gob.es${MINISTRY_PATH}`];
 const FUEL_FIELDS = {
   g95: "Precio Gasolina 95 E5",
   g98: "Precio Gasolina 98 E5",
@@ -74,17 +75,20 @@ async function loadFuel() {
       if (Array.isArray(d.stations) && d.stations.length) { if (!d.stale) saveLast(d); return d; }
     }
   } catch { /* prova la font directa */ }
-  try {
-    const r = await fetch(MINISTRY_URL);
-    if (!r.ok) throw new Error(`Ministeri ${r.status}`);
-    const d = slimMinistry(await r.json());
-    if (d.stations.length) { saveLast(d); return d; }
-    throw new Error("el Ministeri no ha enviat cap gasolinera");
-  } catch (e) {
-    const last = readLS(LAST_KEY, null);
-    if (last && Array.isArray(last.stations) && last.stations.length) return { ...last, stale: true };
-    throw new Error(`El servei de preus del Ministeri no respon ara mateix (${e.message}). Torna-ho a provar d'aquí a una estona.`, { cause: e });
+  let err = null;
+  for (const url of MINISTRY_URLS) {
+    try {
+      const r = await fetch(url);
+      if (!r.ok) throw new Error(`Ministeri ${r.status}`);
+      const d = slimMinistry(await r.json());
+      if (d.stations.length) { saveLast(d); return d; }
+      throw new Error("el Ministeri no ha enviat cap gasolinera");
+    } catch (e) { err = e; }
   }
+  const last = readLS(LAST_KEY, null);
+  if (last && Array.isArray(last.stations) && last.stations.length) return { ...last, stale: true };
+  const e = err ?? new Error("sense resposta");
+  throw new Error(`El servei de preus del Ministeri no respon ara mateix (${e.message}). Torna-ho a provar d'aquí a una estona.`, { cause: e });
 }
 
 const readLS = (k, fallback) => {

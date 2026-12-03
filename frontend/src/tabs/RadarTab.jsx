@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { RADIUS_CHOICES } from "../lib/useRadar";
 import { CUSTOM_BARK_KEY, resetBarkCache } from "../lib/utils";
 import { zoneStatus } from "../lib/risk";
+import { placeText } from "../lib/place";
 
 // Pestanya RADAR — UI pura. Tot l'estat ve del hook useRadar via props.
 // Disseny: un SEMÀFOR (avisos reals recents prop teu), el radi en 3 botons i la llista
@@ -67,10 +68,11 @@ export default function RadarTab({ radar, dogPhoto, onDetTap, zone, zoneInfo, ri
           </span>
           <span style={{ fontSize: 15, fontWeight: 900, color: inside ? C.danger : C.text }}>{d._dist} km</span>
         </div>
+        {placeText(d) && <div style={{ fontSize: 12, color: C.warning, fontWeight: 700, marginTop: 3 }}>🛣 {placeText(d)}</div>}
         {d.raw_message && (
           <div style={{ fontSize: 11.5, color: C.textDim, fontStyle: "italic", marginTop: 3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>"{d.raw_message}"</div>
         )}
-        <div style={{ fontSize: 11, color: C.textMuted, marginTop: 3 }}>fa {d._ageMin} min · {time}{!d._exact ? " · posició aproximada" : ""}</div>
+        <div style={{ fontSize: 11, color: C.textMuted, marginTop: 3 }}>fa {d._ageMin} min · {time}{d._pk_point ? " · punt del PK" : !d._exact ? " · posició aproximada" : ""}</div>
         {gone ? (
           <div style={{ fontSize: 11.5, color: C.success, fontWeight: 700, marginTop: 3 }}>✅ Ja han marxat</div>
         ) : d._status === "stale" ? (

@@ -4,6 +4,7 @@ import { ptWith, DAYS_SHORT, DAYS_FULL, MONTHS, DAYS_ORDER_MON } from "../lib/co
 import DurationCard from "../components/DurationCard";
 import LevelBars, { LevelLegend } from "../components/LevelBars";
 import { fmtDate, weekStart } from "../lib/levels";
+import { placeText } from "../lib/place";
 
 // Lectura/escriptura segura a localStorage (la vista persisteix entre pestanyes
 // i recàrregues; les DADES sempre venen de la BD, això només recorda QUÈ mires).
@@ -228,7 +229,7 @@ export default function StatsTab({ detections, risk, onZoneTap, onDetTap }) {
                             <span style={{ fontSize: 12, color: ptype.color, background: `${ptype.color}22`, padding: "2px 7px", borderRadius: 3 }}>{ptype.label}</span>
                             <span style={{ fontSize: 14, color: C.accent, fontWeight: 700 }}>{time}</span>
                           </div>
-                          <div style={{ fontSize: 14, color: C.text, marginBottom: 4 }}>{d.zone_norm || d.zone}</div>
+                          <div style={{ fontSize: 14, color: C.text, marginBottom: 4 }}>{d.zone_norm || d.zone}{placeText(d) && <span style={{ color: C.warning, fontWeight: 700 }}> · 🛣 {placeText(d)}</span>}</div>
                           {d.raw_message && <div style={{ fontSize: 13, color: C.textDim, fontStyle: "italic", marginBottom: 6 }}>"{d.raw_message.substring(0, 65)}"</div>}
                           <div style={{ display: "flex", gap: 8 }}>
                             <span style={{ fontSize: 12, color: C.textMuted, background: C.border, padding: "2px 6px", borderRadius: 3 }}>via {d.source?.toUpperCase()}</span>
@@ -355,7 +356,7 @@ export default function StatsTab({ detections, risk, onZoneTap, onDetTap }) {
                 return (
                   <div key={i} style={{ background: C.bg, border: `1px solid ${C.border}`, borderLeft: `3px solid ${ptype.color}`, borderRadius: 8, padding: "8px 10px", marginBottom: 4 }}>
                     <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 3 }}>
-                      <span style={{ fontSize: 12, color: ptype.color }}>[{ptype.short}] {d.zone_norm || d.zone}</span>
+                      <span style={{ fontSize: 12, color: ptype.color }}>[{ptype.short}] {d.zone_norm || d.zone}{placeText(d) && <span style={{ color: C.warning }}> · {placeText(d)}</span>}</span>
                       <span style={{ fontSize: 12, color: C.accent }}>{time}</span>
                     </div>
                     {d.raw_message && <div style={{ fontSize: 12, color: C.textDim, fontStyle: "italic" }}>"{d.raw_message.substring(0, 50)}"</div>}

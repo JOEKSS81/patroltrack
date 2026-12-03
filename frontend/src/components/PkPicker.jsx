@@ -110,7 +110,7 @@ export default function PkPicker({ zone, pkText, onUse, onClose }) {
                 <div style={{ fontSize: 20, fontWeight: 900, color: C.text }}>{result.road} · {formatKm(result.km)}</div>
                 <div style={{ fontSize: 12, color: C.textDim }}>{result.muni} · aproximat (±0,3 km){result.distM > 300 ? ` · el punt era a ${Math.round(result.distM)} m de la via` : ""}</div>
               </div>
-              <button onClick={() => onUse({ zone: roadToZone(result.road), pk: formatKm(result.km), muni: result.muni })} style={btn(C.accent, C.bg)}>Fer servir</button>
+              <button onClick={() => onUse({ zone: roadToZone(result.road), pk: formatKm(result.km), muni: result.muni, road: result.road, km: result.km })} style={btn(C.accent, C.bg)}>Fer servir</button>
             </div>
           ) : miss ? (
             <div style={{ fontSize: 13, color: C.warning }}>No hi ha cap carretera de la llista a prop d'aquest punt. Toca damunt d'una línia blava (o tria "Totes les carreteres").</div>

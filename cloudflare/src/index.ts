@@ -4,6 +4,7 @@ import { extractPatrolInfo, classifyFollowUp, manualReportInfo, ZONE_COORDS, typ
 import { buildModel, zoneProbsResponse, probabilityResponse, type DetRow, type EventRow, type Model } from "./risk";
 import { messageKey, duplicateWindowMs, SHORT_DUPLICATE_MS, senderFromTitle, senderHash, SENDER_WINDOW_MS } from "./dedupe";
 import { WHISPER_MODEL, MAX_AUDIO_BYTES, MIN_AUDIO_BYTES, AUDIO_REPEAT_MS, whisperPrompt, cleanTranscript, toBase64, bytesSha256 } from "./audio";
+import { normalizeRoad, normalizeKm, normalizePlace, parseRoadKm } from "./place";
 import { handleBulkIngest } from "./bulk"; // PROVA TEMPORAL: importar xats i captures
 
 export interface Env {
@@ -253,6 +254,7 @@ async function dropIfRepeat(env: Env, id: number, message: string, zone: string,
       // el que ja s'hagi enganxat al repetit (ecos d'altres grups) passa a l'original
       env.DB.prepare("UPDATE patrol_events SET detection_id = ? WHERE detection_id = ?").bind(original.id, id),
       env.DB.prepare("DELETE FROM detection_senders WHERE detection_id = ?").bind(id),
+      env.DB.prepare("DELETE FROM detection_place WHERE detection_id = ?").bind(id),
       env.DB.prepare("DELETE FROM detections WHERE id = ?").bind(id),
     ]);
     return { id: original.id, group_name: original.group_name, source: original.source };
@@ -357,7 +359,10 @@ async function groupDefaultZone(env: Env, groupName: string): Promise<string | n
   } catch { return null; } // taula encara no creada
 }
 
-// ── Poble d'un avís concret (Inici → Últimes deteccions → «On és?») ──────────
+// ── Poble i lloc d'un avís concret (Inici → Últimes deteccions / detall) ─────
+// POST /api/detections/zone { id, zone?, road?, km?, place? }
+//  zone:  poble (els amics només el poden posar si l'avís no en tenia)
+//  road/km/place: carretera, PK i lloc ("Embonui"). Buits = s'esborren.
 const HAND_ZONE_MARK = "(posat a mà)";
 async function handleDetectionZone(env: Env, req: Request, url: URL): Promise<Response> {
   const who = await identify(req, env, url);
@@ -365,20 +370,50 @@ async function handleDetectionZone(env: Env, req: Request, url: URL): Promise<Re
   let body: unknown;
   try { body = await req.json(); } catch { return json({ ok: false, reason: "JSON invàlid" }, 400); }
   if (!isRecord(body) || typeof body.id !== "number") return json({ ok: false, reason: "id invàlid" }, 400);
+  const id = body.id;
   const zone = stringValue(body.zone).trim();
-  const c = ZONE_COORDS[zone];
-  if (!c) return json({ ok: false, reason: "poble desconegut" }, 400);
-  // Els amics només poden posar poble als avisos que no en tenien (o posat per grup/a mà)
-  const r = await env.DB.prepare(`
-    UPDATE detections SET zone = ?, zone_norm = ?, lat = ?, lng = ?
-    WHERE id = ? AND (? = 1 OR zone_norm = 'Desconeguda' OR zone IN (?, ?))
-  `).bind(HAND_ZONE_MARK, zone, c[0], c[1], body.id, who.admin ? 1 : 0, GROUP_ZONE_MARK, HAND_ZONE_MARK).run();
-  if (!Number(r.meta?.changes ?? 0)) return json({ ok: false, reason: "aquest avís ja té poble" }, 409);
+  const hasPlace = "road" in body || "km" in body || "place" in body;
+  if (!zone && !hasPlace) return json({ ok: false, reason: "no hi ha res a desar" }, 400);
+
+  const det = await env.DB.prepare("SELECT zone_norm FROM detections WHERE id = ?").bind(id).first<{ zone_norm: string }>();
+  if (!det) return json({ ok: false, reason: "aquest avís ja no hi és" }, 404);
+
+  let road: string | null = null, km: number | null = null, place: string | null = null;
+  if (hasPlace) {
+    road = normalizeRoad(body.road);
+    if (!road && stringValue(body.road).trim()) return json({ ok: false, reason: "carretera no vàlida (p. ex. C-13)" }, 400);
+    km = normalizeKm(body.km);
+    if (km === null && String(body.km ?? "").trim()) return json({ ok: false, reason: "PK no vàlid (p. ex. 125 o 125,4)" }, 400);
+    place = normalizePlace(body.place);
+  }
+
+  if (zone && zone !== det.zone_norm) {
+    const c = ZONE_COORDS[zone];
+    if (!c) return json({ ok: false, reason: "poble desconegut" }, 400);
+    // Els amics només poden posar poble als avisos que no en tenien (o posat per grup/a mà)
+    const r = await env.DB.prepare(`
+      UPDATE detections SET zone = ?, zone_norm = ?, lat = ?, lng = ?
+      WHERE id = ? AND (? = 1 OR zone_norm = 'Desconeguda' OR zone IN (?, ?))
+    `).bind(HAND_ZONE_MARK, zone, c[0], c[1], id, who.admin ? 1 : 0, GROUP_ZONE_MARK, HAND_ZONE_MARK).run();
+    if (!Number(r.meta?.changes ?? 0)) return json({ ok: false, reason: "aquest avís ja té poble" }, 409);
+    riskCache = null;
+  }
+
+  if (hasPlace) {
+    if (!road && km === null && !place) {
+      await env.DB.prepare("DELETE FROM detection_place WHERE detection_id = ?").bind(id).run();
+    } else {
+      await env.DB.prepare(`
+        INSERT INTO detection_place (detection_id, road, km, place, updated_at) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(detection_id) DO UPDATE SET road = excluded.road, km = excluded.km, place = excluded.place, updated_at = excluded.updated_at
+      `).bind(id, road, km, place, new Date().toISOString()).run();
+    }
+  }
+
   // L'has situat tu: ja saps que hi és, el lladruc de MacroDroid no ha de sonar per aquest
   await env.DB.prepare("INSERT OR IGNORE INTO near_seen (owner, detection_id, at) VALUES (?, ?, ?)")
-    .bind(who.id, body.id, new Date().toISOString()).run().catch(() => {});
-  riskCache = null;
-  return json({ ok: true, id: body.id, zone });
+    .bind(who.id, id, new Date().toISOString()).run().catch(() => {});
+  return json({ ok: true, id, zone: zone || det.zone_norm, road, km, place });
 }
 
 // ── Lladruc amb l'app tancada: MacroDroid pregunta cada pocs minuts ──────────
@@ -503,7 +538,9 @@ async function storeDetection(
 
   if (telegramUpdateId === undefined) {
     const result = await env.DB.prepare(DETECTION_INSERT).bind(...values).run();
-    return { stored: true, id: result.meta?.last_row_id ?? null, info };
+    const id = result.meta?.last_row_id ?? null;
+    if (id != null) await autoPlace(env, id, message);
+    return { stored: true, id, info };
   }
 
   // Atomically claim a Telegram update and insert its detection. Telegram retries
@@ -521,11 +558,18 @@ async function storeDetection(
     `).bind(...values, telegramUpdateId, claim),
   ]);
   const inserted = Number(claimResult.meta?.changes ?? 0) > 0;
-  return {
-    stored: inserted && Number(detectionResult.meta?.changes ?? 0) > 0,
-    id: inserted ? detectionResult.meta?.last_row_id ?? null : null,
-    info,
-  };
+  const stored = inserted && Number(detectionResult.meta?.changes ?? 0) > 0;
+  const id = inserted ? detectionResult.meta?.last_row_id ?? null : null;
+  if (stored && id != null) await autoPlace(env, id, message);
+  return { stored, id, info };
+}
+
+// "Mossos C-13 pk 125": la carretera i el PK del missatge es desen sols amb l'avís.
+async function autoPlace(env: Env, id: number, message: string): Promise<void> {
+  const { road, km } = parseRoadKm(message);
+  if (!road && km === null) return;
+  await env.DB.prepare("INSERT OR IGNORE INTO detection_place (detection_id, road, km, place, updated_at) VALUES (?, ?, ?, NULL, ?)")
+    .bind(id, road, km, new Date().toISOString()).run().catch((e) => console.error("autoPlace failed", e));
 }
 
 async function readIngestBody(req: Request): Promise<IngestBody | null> {
@@ -935,7 +979,11 @@ async function handleHealth(env: Env): Promise<Response> {
 async function handleDetections(env: Env, url: URL): Promise<Response> {
   const raw = Number(url.searchParams.get("limit") ?? 30);
   const limit = Number.isFinite(raw) ? Math.min(2000, Math.max(1, Math.floor(raw))) : 30;
-  const rows = await env.DB.prepare("SELECT * FROM detections ORDER BY created_at DESC LIMIT ?").bind(limit).all();
+  const rows = await env.DB.prepare(`
+    SELECT d.*, p.road, p.km, p.place FROM detections d
+    LEFT JOIN detection_place p ON p.detection_id = d.id
+    ORDER BY d.created_at DESC LIMIT ?
+  `).bind(limit).all();
   return json(rows.results ?? []);
 }
 
@@ -1164,6 +1212,7 @@ async function handleDetectionDelete(env: Env, req: Request, url: URL): Promise<
     env.DB.prepare("DELETE FROM detections WHERE id = ?").bind(id),
     env.DB.prepare("DELETE FROM patrol_events WHERE detection_id = ?").bind(id),
     env.DB.prepare("DELETE FROM detection_senders WHERE detection_id = ?").bind(id),
+    env.DB.prepare("DELETE FROM detection_place WHERE detection_id = ?").bind(id),
   ]);
   riskCache = null;
   return json({ ok: true, deleted: r.meta?.changes ?? 0 });
@@ -1217,8 +1266,13 @@ async function handleUsersRevoke(env: Env, req: Request, url: URL): Promise<Resp
 
 // ── Preus de carburants (dades obertes del Ministeri, província de Lleida = 25) ──
 // El Ministeri actualitza cada ~30 min. Es guarda a la Cache API per no saturar-lo.
-const FUEL_SOURCE =
-  "https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/FiltroProvincia/25";
+// El servei s'ha mogut a energia.serviciosmin.gob.es (l'antic sedeaplicaciones.minetur
+// respon 503 des de finals de novembre de 2026); es prova el nou i, si falla, l'antic.
+const FUEL_PATH = "/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/FiltroProvincia/25";
+const FUEL_SOURCES = [
+  `https://energia.serviciosmin.gob.es${FUEL_PATH}`,
+  `https://sedeaplicaciones.minetur.gob.es${FUEL_PATH}`,
+];
 const FUEL_CACHE_SECONDS = 1800;
 const FUEL_FIELDS: Record<string, string> = {
   g95: "Precio Gasolina 95 E5",
@@ -1245,12 +1299,25 @@ type FuelData = {
   fetched_at?: string;    // quan es va obtenir aquesta llista
 };
 
+// El Ministeri de vegades tarda molt o cau: no esperem més de 20 s per font
+async function fetchFuelRaw(): Promise<Record<string, unknown> & { ListaEESSPrecio: unknown[] }> {
+  const errors: string[] = [];
+  for (const src of FUEL_SOURCES) {
+    try {
+      const upstream = await fetch(src, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(20_000) });
+      if (!upstream.ok) throw new Error(String(upstream.status));
+      const raw: unknown = await upstream.json();
+      if (!isRecord(raw) || !Array.isArray(raw.ListaEESSPrecio) || !raw.ListaEESSPrecio.length) throw new Error("format inesperat");
+      return raw as Record<string, unknown> & { ListaEESSPrecio: unknown[] };
+    } catch (error) {
+      errors.push(`${new URL(src).hostname}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  throw new Error(`font no disponible (${errors.join("; ")})`);
+}
+
 async function fetchFuelData(): Promise<FuelData> {
-  // El Ministeri de vegades tarda molt o cau: no esperem més de 20 s
-  const upstream = await fetch(FUEL_SOURCE, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(20_000) });
-  if (!upstream.ok) throw new Error(`font no disponible (${upstream.status})`);
-  const raw: unknown = await upstream.json();
-  if (!isRecord(raw) || !Array.isArray(raw.ListaEESSPrecio)) throw new Error("format inesperat");
+  const raw = await fetchFuelRaw();
   const stations = raw.ListaEESSPrecio.filter(isRecord).map((s): FuelStation => {
     const prices: Record<string, number> = {};
     for (const [key, field] of Object.entries(FUEL_FIELDS)) {

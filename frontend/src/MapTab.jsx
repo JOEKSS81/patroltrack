@@ -2,6 +2,7 @@ import { Fragment, useEffect, useRef, useState, useMemo } from "react"; // eslin
 import { MapContainer, TileLayer, Marker, Popup, Circle, CircleMarker, useMap, useMapEvents } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { placeText } from "./lib/place";
 
 // Tema per defecte (s'usa si no es passa `theme`)
 const FALLBACK = {
@@ -454,7 +455,8 @@ export default function MapTab({
               pathOptions={{ color: col, weight: d._exact ? 2 : 1, fillColor: col, fillOpacity: d._exact ? 0.7 : 0.4 }}>
               <Popup>
                 <b>{(d.patrol_type || "?").toUpperCase()}</b> · {d.zone_norm || d.zone || "?"}<br />
-                <span style={{ fontSize: 11, opacity: 0.85 }}>{time}{d._exact ? "" : " · zona aprox."}</span>
+                {placeText(d) && <><b>🛣 {placeText(d)}</b><br /></>}
+                <span style={{ fontSize: 11, opacity: 0.85 }}>{time}{d._pk_point ? " · punt del PK" : d._exact ? "" : " · zona aprox."}</span>
                 {d.raw_message && <><br /><span style={{ fontStyle: "italic", fontSize: 12 }}>"{(d.raw_message || "").substring(0, 80)}"</span></>}
               </Popup>
             </CircleMarker>
