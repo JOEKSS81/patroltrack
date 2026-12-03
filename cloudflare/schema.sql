@@ -281,3 +281,13 @@ CREATE TABLE IF NOT EXISTS audio_seen (
     at          TEXT NOT NULL,
     transcript  TEXT NOT NULL
 );
+
+-- Lloc exacte d'un avís (carretera, PK i nom de lloc), posat a mà a l'app o tret del
+-- missatge ("C-13 pk 125"). El poble continua a detections.zone_norm.
+CREATE TABLE IF NOT EXISTS detection_place (
+    detection_id INTEGER PRIMARY KEY,
+    road         TEXT,
+    km           REAL,
+    place        TEXT,
+    updated_at   TEXT NOT NULL
+);
