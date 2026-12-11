@@ -128,7 +128,8 @@ export default function App(){
   useEffect(()=>{try{localStorage.setItem("pt_map_layer",mapLayer);}catch{/* */}},[mapLayer]);
   const mapProbs=useMemo(()=>{const p={};if(risk&&risk.zones)for(const[z,v]of Object.entries(risk.zones))p[z]=(mapLayer==="hist"?v.hist:v.live)||0;return p;},[risk,mapLayer]);
   const activeZones=useMemo(()=>risk&&risk.zones?Object.entries(risk.zones).filter(([,v])=>v.status==="active").map(([z])=>z):[],[risk]);
-  const [filterType,setFilterType]=useState("all");
+  const [filterType,setFilterTypeRaw]=useState(()=>{try{return localStorage.getItem("pt_filter_type")||"all";}catch{return "all";}});
+  const setFilterType=(k)=>{setFilterTypeRaw(k);try{localStorage.setItem("pt_filter_type",k);}catch{/* sense emmagatzematge */}};
   const [newAlert,setNewAlert]=useState(null);
   const [online,setOnline]=useState(true);
   const [lastSync,setLastSync]=useState(null);

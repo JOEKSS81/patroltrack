@@ -123,7 +123,7 @@ export default function FuelTab({ apiToken = "" }) {
   const prefs0 = readLS(PREF_KEY, {});
   const [fuel, setFuel] = useState(prefs0.fuel || "g95");
   const [area, setArea] = useState(prefs0.area || "all");
-  const [sortBy, setSortBy] = useState("price");
+  const [sortBy, setSortBy] = useState(prefs0.sortBy === "distance" ? "distance" : "price");
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -137,7 +137,7 @@ export default function FuelTab({ apiToken = "" }) {
   const [tg, setTg] = useState(null); // {ok, msg, url?} — avís per Telegram
   const [tgBusy, setTgBusy] = useState(false);
 
-  useEffect(() => { writeLS(PREF_KEY, { fuel, area }); }, [fuel, area]);
+  useEffect(() => { writeLS(PREF_KEY, { fuel, area, sortBy }); }, [fuel, area, sortBy]);
 
   // Compara el preu de la gasolinera preferida amb l'últim vist i avisa si baixa.
   // Es fa en rebre les dades (no en un efecte) i llegeix la preferida de localStorage.

@@ -136,7 +136,8 @@ export default function MapTab({
     try { const p = JSON.parse(localStorage.getItem("pt_last_pos") || "null"); return p && typeof p.lat === "number" ? p : null; } catch { return null; }
   });
 
-  const [showDets, setShowDets] = useState(true);     // capa deteccions 24h
+  const [showDets, setShowDets] = useState(() => { try { return localStorage.getItem("pt_map_dets") !== "0"; } catch { return true; } }); // capa deteccions 24h
+  useEffect(() => { try { localStorage.setItem("pt_map_dets", showDets ? "1" : "0"); } catch { /* sense emmagatzematge */ } }, [showDets]);
   const [showLegend, setShowLegend] = useState(false);    // per defecte plegada, ocupa menys
   const [showTools, setShowTools] = useState(false);      // barra d'eines plegada per defecte
   const [userPos, setUserPos] = useState(null);       // {lat,lng,acc,manual?}
