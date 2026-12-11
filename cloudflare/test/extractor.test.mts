@@ -183,3 +183,27 @@ test("radar i les seves faltes", () => {
   // "radar" tot sol (sense dir on) també és un avís
   assert.ok(extractPatrolInfo("Radar mòbil a la sortida", "whatsapp"));
 });
+
+test("verbs en plural: paren, aturen, fan bufar...", () => {
+  const casos: [string, string][] = [
+    ["Si, paren a la ITV de baixada", "Sort"],
+    ["Paren a tothom a la rotonda de Sort", "Sort"],
+    ["aturen cotxes a l'entrada de Rialp", "Rialp"],
+    ["Estan fent bufar a Gerri", "Gerri de la Sal"],
+    ["Fan bufar a la sortida", "Desconeguda"],
+    ["demanen papers a Llavorsí", "Llavorsí"],
+    ["Paran en la entrada de Tremp", "Tremp"],
+    ["Están haciendo soplar en Sort", "Sort"],
+    ["Multen a la C-13", "C-13"],
+    ["ITV de Tremp paren", "Tremp"],
+  ];
+  for (const [msg, zona] of casos) {
+    const r = extractPatrolInfo(msg, "whatsapp");
+    assert.ok(r, `hauria d'entrar: ${msg}`);
+    assert.equal(r.zone_norm, zona, msg);
+  }
+  for (const msg of [
+    "No paren de ploure a Sort", "Els nens no paren quiets", "Ja paren taula a casa de Rialp",
+    "Sense parar en tot el dia a Sort", "Els busos paren de fer servei a Sort", "Demà passo la ITV a Sort",
+  ]) assert.equal(extractPatrolInfo(msg, "whatsapp"), null, msg);
+});

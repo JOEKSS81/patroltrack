@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { normalizeRoad, normalizeKm, normalizePlace, parseRoadKm } from "../src/place.ts";
+import { normalizeRoad, normalizeKm, normalizePlace, parseRoadKm, spotFromText } from "../src/place.ts";
 
 test("normalizeRoad", () => {
   assert.equal(normalizeRoad("c13"), "C-13");
@@ -30,4 +30,10 @@ test("parseRoadKm treu carretera i PK del missatge", () => {
   assert.deepEqual(parseRoadKm("Mossos a 2 km de Sort"), { road: null, km: null });
   assert.deepEqual(parseRoadKm("Mossos a la rotonda de Sort"), { road: null, km: null });
   assert.deepEqual(parseRoadKm("GC N-260 a Adrall"), { road: "N-260", km: null });
+});
+
+test("spotFromText: la ITV", () => {
+  assert.equal(spotFromText("Si, paren a la ITV de baixada"), "ITV");
+  assert.equal(spotFromText("A l' itv tbe"), "ITV");
+  assert.equal(spotFromText("Mossos a Sort"), null);
 });

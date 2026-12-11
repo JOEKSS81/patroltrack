@@ -4,7 +4,7 @@ import { extractPatrolInfo, classifyFollowUp, manualReportInfo, ZONE_COORDS, typ
 import { buildModel, zoneProbsResponse, probabilityResponse, type DetRow, type EventRow, type Model } from "./risk";
 import { messageKey, duplicateWindowMs, SHORT_DUPLICATE_MS, senderFromTitle, senderHash, SENDER_WINDOW_MS } from "./dedupe";
 import { WHISPER_MODEL, MAX_AUDIO_BYTES, MIN_AUDIO_BYTES, AUDIO_REPEAT_MS, whisperPrompt, cleanTranscript, toBase64, bytesSha256 } from "./audio";
-import { normalizeRoad, normalizeKm, normalizePlace, parseRoadKm } from "./place";
+import { normalizeRoad, normalizeKm, normalizePlace, parseRoadKm, spotFromText } from "./place";
 import { handleBulkIngest } from "./bulk"; // PROVA TEMPORAL: importar xats i captures
 
 export interface Env {
@@ -567,9 +567,10 @@ async function storeDetection(
 // "Mossos C-13 pk 125": la carretera i el PK del missatge es desen sols amb l'avís.
 async function autoPlace(env: Env, id: number, message: string): Promise<void> {
   const { road, km } = parseRoadKm(message);
-  if (!road && km === null) return;
-  await env.DB.prepare("INSERT OR IGNORE INTO detection_place (detection_id, road, km, place, updated_at) VALUES (?, ?, ?, NULL, ?)")
-    .bind(id, road, km, new Date().toISOString()).run().catch((e) => console.error("autoPlace failed", e));
+  const spot = spotFromText(message);
+  if (!road && km === null && !spot) return;
+  await env.DB.prepare("INSERT OR IGNORE INTO detection_place (detection_id, road, km, place, updated_at) VALUES (?, ?, ?, ?, ?)")
+    .bind(id, road, km, spot, new Date().toISOString()).run().catch((e) => console.error("autoPlace failed", e));
 }
 
 async function readIngestBody(req: Request): Promise<IngestBody | null> {

@@ -40,3 +40,12 @@ export function parseRoadKm(text: string): { road: string | null; km: number | n
   const k = text.match(KM_RE);
   return { road: r ? normalizeRoad(r[1]) : null, km: k ? normalizeKm(k[1]) : null };
 }
+
+// Llocs coneguts que diuen més que el poble: "paren a la ITV" → lloc "ITV"
+const SPOTS: [RegExp, string][] = [
+  [/\bitv\b/i, "ITV"],
+];
+export function spotFromText(text: string): string | null {
+  for (const [re, name] of SPOTS) if (re.test(text)) return name;
+  return null;
+}
