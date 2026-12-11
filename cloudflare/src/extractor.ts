@@ -95,6 +95,15 @@ function secretWord(text: string): boolean {
   return SECRET_RE.test(text) && !SECRET_NOT_RE.test(text);
 }
 
+// Verbs en plural sobre el que fan ELLS: "paren a la ITV", "aturen tothom", "fan bufar",
+// "demanen papers", "multen". Als grups sempre vol dir mossos, guàrdia civil o urbana.
+// No compten "no paren de ploure", "paren taula", "sense parar"...
+const STOP_RE = /(^|[^a-z])(paren|paran|parant|parando|paraven|paraban|aturen|aturant|aturaven|detienen|deteniendo|multen|multant|multan|multando|escorcollen|escorcollant|cachean|cacheando|(?:fan|fent|estan fent|hacen|haciendo|estan haciendo) (?:bufar|soplar|parar|aturar|baixar|bajar|la prova|proves|pruebas|el test)|(?:demanen|demanant|piden|pidiendo) (?:els |los |la )?(?:papers|papeles|documentacio|documentacion|carnet|dni)|(?:posen|posant|ponen|poniendo) multes|(?:posen|posant|ponen|poniendo) multas|(?:registren|registrant|registran|registrando) (?:els |los )?(?:cotxes|coches|furgos|furgonetes|furgonetas))($|[^a-z])/;
+const STOP_NOT_RE = /(no|sense|sin|ni) (paren|paran|parar|aturen|aturar)|(paren|paran|parant|parando|aturen) (de|taula|la taula|mesa|la mesa)/;
+function stopVerb(text: string): boolean {
+  return STOP_RE.test(text) && !STOP_NOT_RE.test(text);
+}
+
 // Preguntes ("hi ha mossos a ...?", "algú sap si...") no són avisos.
 const QUESTION_STARTS = [
   "algu sap", "alguien sabe", "sabeu si", "sabeis si", "algu ha vist", "alguien ha visto",
@@ -255,6 +264,9 @@ const ZONE_PATTERNS: [RegExp, string][] = [
   [/\baeroport\b|\baeroporto\b|\baeroproto\b/i, "Aeroport de Lleida"],
   // "la Pobla" sola: a la zona de l'app és gairebé sempre la Pobla de Segur
   [/\bpobla\b/i, "La Pobla de Segur"],
+
+  // Llocs sense poble al nom (van al final: si el missatge diu un poble, guanya el poble)
+  [/\bitv\b/i, "Sort"],   // la ITV dels grups és la de Sort
 ];
 
 export const ZONE_COORDS: Record<string, [number, number]> = {
@@ -524,7 +536,8 @@ export function extractPatrolInfo(message: string, source: string = "unknown"): 
   const police = !hasPatrolWord && POLICE_WORDS.some((w) => hasKeyword(textLower, w));
   const dirty = !hasPatrolWord && dirtyWord(textLower) && !DIRTY_NOT.some((w) => hasKeyword(textLower, w))
     && (hasZone || DIRTY_PLACES.some((w) => hasKeyword(textLower, w)));
-  const secret = secretWord(textLower);
+  // Policia sense dir-ho: "secreta", "de paisà", o el que fan ("paren", "fan bufar")
+  const secret = secretWord(textLower) || stopVerb(textLower);
   if (!hasPresence && !hasPatrolWord && !police && !dirty && !secret) return null;
 
   // Sense cos policial, cal una paraula forta ("control", "radar"...): "està" o "hi ha"
