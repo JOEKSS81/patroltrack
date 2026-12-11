@@ -207,3 +207,27 @@ test("verbs en plural: paren, aturen, fan bufar...", () => {
     "Sense parar en tot el dia a Sort", "Els busos paren de fer servei a Sort", "Demà passo la ITV a Sort",
   ]) assert.equal(extractPatrolInfo(msg, "whatsapp"), null, msg);
 });
+
+test("més sinònims: m'han parat, ens van aturar, sancionen, demanen el carnet...", () => {
+  const casos: [string, string][] = [
+    ["ens han parat a Gerri", "Gerri de la Sal"],
+    ["m'han fet bufar a Rialp", "Rialp"],
+    ["Em van parar a la Pobla", "La Pobla de Segur"],
+    ["Me han parado en Sort", "Sort"],
+    ["Nos pararon en Tremp", "Tremp"],
+    ["demanen el carnet a Adrall", "Adrall"],
+    ["Sancionen a la C-13", "C-13"],
+    ["posen denúncies a Sort", "Sort"],
+    ["Inmovilizan coches en Tremp", "Tremp"],
+    ["toca bufar a Llavorsí", "Llavorsí"],
+  ];
+  for (const [msg, zona] of casos) {
+    const r = extractPatrolInfo(msg, "whatsapp");
+    assert.ok(r, `hauria d'entrar: ${msg}`);
+    assert.equal(r.zone_norm, zona, msg);
+  }
+  for (const msg of [
+    "Els busos han parat a Sort", "Ha parat de ploure a Sort", "Fa vent, està bufant fort a Sort",
+    "Ens han parat la llum a Sort", "Demà toca bufar les espelmes a Sort",
+  ]) assert.equal(extractPatrolInfo(msg, "whatsapp"), null, msg);
+});
