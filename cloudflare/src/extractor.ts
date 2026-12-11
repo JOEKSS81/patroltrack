@@ -98,8 +98,22 @@ function secretWord(text: string): boolean {
 // Verbs en plural sobre el que fan ELLS: "paren a la ITV", "aturen tothom", "fan bufar",
 // "demanen papers", "multen". Als grups sempre vol dir mossos, guàrdia civil o urbana.
 // No compten "no paren de ploure", "paren taula", "sense parar"...
-const STOP_RE = /(^|[^a-z])(paren|paran|parant|parando|paraven|paraban|aturen|aturant|aturaven|detienen|deteniendo|multen|multant|multan|multando|escorcollen|escorcollant|cachean|cacheando|(?:fan|fent|estan fent|hacen|haciendo|estan haciendo) (?:bufar|soplar|parar|aturar|baixar|bajar|la prova|proves|pruebas|el test)|(?:demanen|demanant|piden|pidiendo) (?:els |los |la )?(?:papers|papeles|documentacio|documentacion|carnet|dni)|(?:posen|posant|ponen|poniendo) multes|(?:posen|posant|ponen|poniendo) multas|(?:registren|registrant|registran|registrando) (?:els |los )?(?:cotxes|coches|furgos|furgonetes|furgonetas))($|[^a-z])/;
-const STOP_NOT_RE = /(no|sense|sin|ni) (paren|paran|parar|aturen|aturar)|(paren|paran|parant|parando|aturen) (de|taula|la taula|mesa|la mesa)/;
+const STOP_RE = new RegExp("(^|[^a-z])(" + [
+  // ells paren / aturen / multen... (tercera persona del plural)
+  "paren|paran|parant|parando|paraven|paraban|aturen|aturant|aturaven|detienen|deteniendo",
+  "multen|multant|multan|multando|sancionen|sancionant|sancionan|sancionando",
+  "escorcollen|escorcollant|cachean|cacheando|immobilitzen|immobilitzant|inmovilizan|inmovilizando",
+  "(?:fan|fent|estan fent|hacen|haciendo|estan haciendo) (?:bufar|soplar|parar|aturar|baixar|bajar|la prova|proves|pruebas|el test)",
+  "toca bufar|toca soplar",
+  "(?:demanen|demanant|piden|pidiendo) (?:els |los |la |las |el |les )?(?:papers|papeles|documentacio|documentacion|carnet|dni|permis|permiso|seguro|asseguranca)",
+  "(?:posen|posant|ponen|poniendo) (?:multes|multas|denuncies|denuncias|sancions|sanciones)",
+  "(?:registren|registrant|registran|registrando) (?:els |los )?(?:cotxes|coches|furgos|furgonetes|furgonetas)",
+  // a mi / a nosaltres: m'han parat, ens van aturar, me han parado, nos pararon...
+  "(?:m'|t'|ens |nos |me |te )han (?:parat|aturat|multat|parado|multado|fet bufar|fet parar|hecho soplar|hecho parar)",
+  "(?:em|et|ens) van (?:parar|aturar|multar|fer bufar)",
+  "(?:me|nos|te) (?:pararon|multaron|hicieron soplar)",
+].join("|") + ")($|[^a-z])");
+const STOP_NOT_RE = /(no|sense|sin|ni) (paren|paran|parar|aturen|aturar)|(paren|paran|parant|parando|aturen) (de|taula|la taula|mesa|la mesa)|(parat|aturat|parado) (la llum|el llum|el gas|l'aigua|la luz|el agua|la calefaccio|la calefaccion)|(bufar|soplar) (les espelmes|las velas)/;
 function stopVerb(text: string): boolean {
   return STOP_RE.test(text) && !STOP_NOT_RE.test(text);
 }

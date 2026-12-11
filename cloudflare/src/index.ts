@@ -965,7 +965,17 @@ async function handleAudioRecent(env: Env, req: Request, url: URL): Promise<Resp
   const items = (rs.results ?? []).map((r) => ({
     at: r.received_at, outcome: r.outcome, group: r.group_name, text: who.admin ? r.text_preview : "",
   }));
-  return json({ ok: true, ai: Boolean(env.AI), items });
+  // Diagnòstic: quants àudios han sortit als grups (la notificació «🎤 … mensaje de voz»
+  // arriba com a text) i quants fitxers d'àudio han arribat de debò, les darreres 24 h.
+  const since = new Date(Date.now() - 86_400_000).toISOString();
+  const [seen, got] = await Promise.all([
+    env.DB.prepare(
+      `SELECT COUNT(DISTINCT substr(received_at, 1, 16)) AS n FROM ingest_hits WHERE source != 'audio' AND received_at > ?
+       AND (text_preview LIKE '%mensaje de voz%' OR text_preview LIKE '%missatge de veu%' OR text_preview LIKE '%nota de voz%' OR text_preview LIKE '%voice message%')`,
+    ).bind(since).first<{ n: number }>(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM ingest_hits WHERE source = 'audio' AND received_at > ?").bind(since).first<{ n: number }>(),
+  ]);
+  return json({ ok: true, ai: Boolean(env.AI), items, seen_24h: seen?.n ?? 0, got_24h: got?.n ?? 0 });
 }
 
 async function handleHealth(env: Env): Promise<Response> {

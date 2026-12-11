@@ -18,7 +18,9 @@ a=$(( $(date +%s) - $(stat -c %Y "$f") ))
 [ $a -lt 120 ] || { echo VELL; exit 0; }
 cp "$f" /sdcard/Download/pt_audio.opus && echo OK`;
 
-const TRIGGER_REGEX = "Mensaje de voz|Missatge de veu|Nota de voz|Voice message";
+// (?is) = sense distingir majúscules (WhatsApp posa «Envió un mensaje de voz.», amb m minúscula)
+// i .* als dos costats perquè MacroDroid compara el text sencer.
+const TRIGGER_REGEX = "(?is).*(mensaje de voz|missatge de veu|nota de voz|voice message).*";
 
 const OUTCOME = {
   stored: ["🔴 Avís desat", "danger"],
@@ -44,6 +46,7 @@ export default function AudioIngest({ apiToken, admin }) {
   const [copied, setCopied] = useState("");
   const [test, setTest] = useState(null); // null | "…" | {text, alert, follow_up} | {error}
   const [recent, setRecent] = useState(null);
+  const [diag, setDiag] = useState(null); // {seen, got} darreres 24 h
 
   const [tick, setTick] = useState(0);
   const loadRecent = useCallback(() => setTick((t) => t + 1), []);
@@ -52,7 +55,7 @@ export default function AudioIngest({ apiToken, admin }) {
     let alive = true;
     fetch(`${API}/api/audio-recent`, { headers: { "x-ingest-token": apiToken } })
       .then((r) => r.json())
-      .then((d) => { if (alive && d.ok) setRecent(d.items); })
+      .then((d) => { if (alive && d.ok) { setRecent(d.items); setDiag({ seen: d.seen_24h ?? 0, got: d.got_24h ?? 0 }); } })
       .catch(() => { /* sense connexió: es queda com estava */ });
     return () => { alive = false; };
   }, [apiToken, tick]);
@@ -142,6 +145,14 @@ export default function AudioIngest({ apiToken, admin }) {
               <b style={{ color: C.text }}>Últims àudios rebuts</b>
               <button onClick={loadRecent} style={mini}>↻ actualitzar</button>
             </div>
+            {diag && diag.seen > 0 && diag.got === 0 && (
+              <div style={{ padding: 8, borderRadius: 8, background: C.bg, border: `1px solid ${C.warning}`, color: C.warning, fontWeight: 700 }}>
+                ⚠ Avui hi ha hagut {diag.seen} {diag.seen === 1 ? "àudio" : "àudios"} als grups, però no n'ha arribat cap aquí: la macro d'àudios no funciona. Revisa que el disparador tingui l'expressió d'abans (copia-la de nou).
+              </div>
+            )}
+            {diag && diag.got > 0 && (
+              <div style={{ color: C.success, fontWeight: 700 }}>✓ Avui s'han passat a text {diag.got} {diag.got === 1 ? "àudio" : "àudios"}{diag.seen > diag.got ? ` (de ${diag.seen} vistos als grups)` : ""}.</div>
+            )}
             {!recent ? <div style={{ color: C.textMuted }}>Carregant…</div> : !recent.length ? (
               <div style={{ color: C.textMuted }}>Encara no n'ha arribat cap. Quan algú enviï un àudio a un grup, sortirà aquí.</div>
             ) : (
